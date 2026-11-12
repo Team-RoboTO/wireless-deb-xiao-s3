@@ -430,7 +430,7 @@ static uint32_t DAP_SWJ_Clock(const uint8_t *request, uint8_t *response) {
 
   // clock >= 10MHz -> use 40MHz SPI
   if (clock >= 10000000) {
-    if (DAP_Data.debug_port != DAP_PORT_JTAG) {
+    if (0 && DAP_Data.debug_port != DAP_PORT_JTAG) {
       DAP_SPI_Init();
       SWD_TransferSpeed = kTransfer_SPI;
     } else {
@@ -439,7 +439,7 @@ static uint32_t DAP_SWJ_Clock(const uint8_t *request, uint8_t *response) {
     DAP_Data.fast_clock  = 1U;
     DAP_Data.clock_delay = 1U;
 
-  } else if (clock >= 2000000) {
+  } else if (0 && clock >= 2000000) {
     // clock >= 2MHz -> Use GPIO with no program delay
     DAP_SPI_Deinit();
     DAP_Data.fast_clock  = 1U;

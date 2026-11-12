@@ -382,12 +382,12 @@ __STATIC_INLINE uint8_t DAP_GetProductFirmwareVersionString (char *str) {
   #define PIN_LED_RUNNING _ // won't be used
 #elif defined CONFIG_IDF_TARGET_ESP32S3
   #define PIN_SWDIO _      // SPI MISO
-  #define PIN_SWDIO_MOSI 11 // SPI MOSI
-  #define PIN_SWCLK 12
-  #define PIN_TDO 9        // device TDO -> Host Data Input
-  #define PIN_TDI 10
-  #define PIN_nTRST 14       // optional
-  #define PIN_nRESET 13
+  #define PIN_SWDIO_MOSI 8 // SPI MOSI
+  #define PIN_SWCLK 7
+  #define PIN_TDO 1        // device TDO -> Host Data Input
+  #define PIN_TDI 2
+  #define PIN_nTRST 5       // optional
+  #define PIN_nRESET 9
 
   #define PIN_LED_CONNECTED _ // won't be used
   #define PIN_LED_RUNNING _ // won't be used
