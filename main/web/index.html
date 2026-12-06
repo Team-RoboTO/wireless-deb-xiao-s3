@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>STM32 Realtime Telemetry</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --panel-alt: #162032;
+    --border: #334155;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --err: #ef4444;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 18px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { font-size: 15px; font-weight: 600; }
+  .status-bar { display: flex; align-items: center; gap: 12px; }
+  .hz-badge { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .conn-badge {
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-weight: 600;
+    font-size: 12px;
+    background: var(--err);
+    color: #fff;
+  }
+  .conn-badge.ok { background: var(--ok); color: #052e16; }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 14px;
+    padding: 14px;
+    max-width: 1700px;
+    margin: 0 auto;
+  }
+  @media (max-width: 1100px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .card-title { font-size: 14px; font-weight: 600; }
+
+  .charts-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .chart-box {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px;
+  }
+  .chart-box.hidden { display: none; }
+  .chart-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .chart-label {
+    font-weight: 600;
+    font-size: 12px;
+    color: var(--accent);
+  }
+  .chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .legend-item { display: flex; align-items: center; gap: 4px; }
+  .legend-dot { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+  canvas {
+    width: 100%;
+    height: 135px;
+    display: block;
+    background: #0b1220;
+    border-radius: 4px;
+  }
+
+  .toolbar {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  input[type="text"], input[type="number"] {
+    background: #0f172a;
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 5px 8px;
+    border-radius: 5px;
+    font-size: 12px;
+  }
+  input[type="text"] { flex: 1; min-width: 150px; }
+  input:focus { outline: none; border-color: var(--accent); }
+
+  button {
+    background: #334155;
+    color: var(--text);
+    border: 1px solid #475569;
+    padding: 5px 9px;
+    border-radius: 5px;
+    font-size: 12px;
+    cursor: pointer;
+    font-weight: 500;
+  }
+  button:hover { background: #475569; }
+  button.primary { background: #0284c7; border-color: #0369a1; color: #fff; }
+  button.primary:hover { background: #0369a1; }
+  button.warn { background: #7c2d12; border-color: #9a3412; color: #ffedd5; }
+  button.warn:hover { background: #9a3412; }
+
+  .table-wrap {
+    max-height: 460px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
+  .params-wrap { max-height: 760px; }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+  th, td {
+    padding: 6px 8px;
+    text-align: left;
+    border-bottom: 1px solid #263349;
+  }
+  th {
+    position: sticky;
+    top: 0;
+    background: #172235;
+    color: var(--muted);
+    font-weight: 600;
+    z-index: 1;
+  }
+  tr:hover td { background: rgba(56, 189, 248, 0.06); }
+
+  .g-pills { display: flex; gap: 4px; }
+  .g-pill {
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    background: #0f172a;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  .g-pill.active-0 { background: #0369a1; border-color: #38bdf8; color: #fff; }
+  .g-pill.active-1 { background: #15803d; border-color: #4ade80; color: #fff; }
+  .g-pill.active-2 { background: #b45309; border-color: #fbbf24; color: #fff; }
+
+  .val-cell { color: var(--accent); font-weight: 600; }
+  .minmax-cell { color: var(--muted); font-size: 12px; }
+  .param-input { width: 88px; }
+  .ack-badge { font-size: 11px; font-weight: 600; }
+  .ack-ok { color: var(--ok); }
+  .ack-clamp { color: var(--warn); }
+  .ack-err { color: var(--err); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>ESP32 &rarr; STM32 Telemetry &amp; Tuning (10 Hz)</h1>
+  <div class="status-bar">
+    <span class="hz-badge" id="hzText">-- Hz</span>
+    <span class="conn-badge" id="connBadge">Disconnected</span>
+  </div>
+</header>
+
+<div class="layout">
+  <!-- LEFT COLUMN: CHARTS + TELEMETRY VARIABLES -->
+  <div class="card">
+    <div class="card-header">
+      <span class="card-title" id="activeCountTitle">Telemetry Variables (8/60 active)</span>
+      <div class="toolbar">
+        <span style="color:var(--muted);font-size:11px;">Assign G1/G2/G3 (max 4/chart)</span>
+        <button id="btnToggleCharts" type="button">Show 2 Charts</button>
+      </div>
+    </div>
+
+    <div class="charts-grid">
+      <div class="chart-box" id="chartBox0">
+        <div class="chart-top">
+          <span class="chart-label">Chart 1 (G1)</span>
+          <div class="chart-legend" id="legend0"></div>
+          <button type="button" onclick="clearChart(0)" style="padding:2px 6px;font-size:11px;">Clear</button>
+        </div>
+        <canvas id="canvas0"></canvas>
+      </div>
+
+      <div class="chart-box" id="chartBox1">
+        <div class="chart-top">
+          <span class="chart-label">Chart 2 (G2)</span>
+          <div class="chart-legend" id="legend1"></div>
+          <button type="button" onclick="clearChart(1)" style="padding:2px 6px;font-size:11px;">Clear</button>
+        </div>
+        <canvas id="canvas1"></canvas>
+      </div>
+
+      <div class="chart-box" id="chartBox2">
+        <div class="chart-top">
+          <span class="chart-label">Chart 3 (G3)</span>
+          <div class="chart-legend" id="legend2"></div>
+          <button type="button" onclick="clearChart(2)" style="padding:2px 6px;font-size:11px;">Clear</button>
+        </div>
+        <canvas id="canvas2"></canvas>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <input type="text" id="varSearch" placeholder="Search variable (e.g. V_bus, Dummy, var_12)...">
+      <button type="button" id="btnFirst8">First 8</button>
+      <button type="button" id="btnAll">All</button>
+      <button type="button" id="btnNone">None</button>
+      <button type="button" class="warn" id="btnResetMinMax">Reset Min/Max</button>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Vis</th>
+            <th>Charts</th>
+            <th>#</th>
+            <th>Name</th>
+            <th>Value (f32)</th>
+            <th>Min / Max</th>
+          </tr>
+        </thead>
+        <tbody id="varsBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- RIGHT COLUMN: TUNING PARAMETERS -->
+  <div class="card">
+    <div class="card-header">
+      <span class="card-title">STM32 Parameters (Realtime Tuning)</span>
+    </div>
+    <div class="toolbar">
+      <input type="text" id="paramSearch" placeholder="Search parameter (e.g. Kp, Target, param_05)...">
+    </div>
+    <div class="table-wrap params-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Parameter</th>
+            <th>Range</th>
+            <th>New Value</th>
+            <th>Action</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="paramsBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const MAX_HISTORY = 300; // 30 seconds at 10 Hz
+const MAX_SERIES_PER_CHART = 4;
+const PALETTE = ['#38bdf8', '#4ade80', '#fbbf24', '#f472b6'];
+
+let ws = null;
+let numVisibleCharts = 3;
+let lastMsgTime = 0;
+let emaHz = 0;
+
+function createVarsArray(count) {
+  return Array.from({ length: count }, (_, i) => ({
+    idx: i,
+    name: `var_${String(i).padStart(2, '0')}`,
+    vis: i < 8,
+    val: null,
+    min: Infinity,
+    max: -Infinity,
+    history: []
+  }));
+}
+
+let vars = createVarsArray(60);
+
+// Default chart assignments
+const chartVars = [
+  [0, 5], // G1: V_bus_V, Duty_Cycle
+  [1, 2], // G2: I_phaseA_A, I_phaseB_A
+  [6, 7]  // G3: Dummy_Counter, Dummy_Random
+];
+
+let params = [];
+
+function sendSub() {
+  const active = vars.filter(v => v.vis).map(v => v.idx);
+  document.getElementById('activeCountTitle').textContent =
+    `Telemetry Variables (${active.length}/${vars.length} active)`;
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'sub', vars: active }));
+  }
+}
+
+function resetMinMax() {
+  for (const v of vars) {
+    v.min = Infinity;
+    v.max = -Infinity;
+    const mmEl = document.getElementById(`mm-${v.idx}`);
+    if (mmEl) mmEl.textContent = '-- / --';
+  }
+}
+
+function toggleVis(idx, checked) {
+  vars[idx].vis = checked;
+  if (!checked) {
+    for (let c = 0; c < 3; c++) {
+      chartVars[c] = chartVars[c].filter(id => id !== idx);
+    }
+    updateChartPillsUI();
+  }
+  sendSub();
+}
+
+function toggleChartVar(chartIdx, varIdx) {
+  const list = chartVars[chartIdx];
+  const pos = list.indexOf(varIdx);
+  if (pos >= 0) {
+    list.splice(pos, 1);
+  } else {
+    if (list.length >= MAX_SERIES_PER_CHART) {
+      list.shift();
+    }
+    list.push(varIdx);
+    if (!vars[varIdx].vis) {
+      vars[varIdx].vis = true;
+      const cb = document.getElementById(`vis-${varIdx}`);
+      if (cb) cb.checked = true;
+      sendSub();
+    }
+  }
+  updateChartPillsUI();
+  drawAllCharts();
+}
+
+function clearChart(chartIdx) {
+  for (const id of chartVars[chartIdx]) {
+    if (vars[id]) {
+      vars[id].history = [];
+    }
+  }
+  drawAllCharts();
+}
+
+function updateChartPillsUI() {
+  for (let i = 0; i < vars.length; i++) {
+    for (let c = 0; c < 3; c++) {
+      const pill = document.getElementById(`pill-${i}-${c}`);
+      if (!pill) continue;
+      pill.className = 'g-pill' + (chartVars[c].includes(i) ? ` active-${c}` : '');
+    }
+  }
+}
+
+function renderVarsTable() {
+  const q = document.getElementById('varSearch').value.trim().toLowerCase();
+  const tbody = document.getElementById('varsBody');
+  tbody.innerHTML = '';
+
+  for (const v of vars) {
+    if (q && !v.name.toLowerCase().includes(q) && !String(v.idx).includes(q)) continue;
+
+    const tr = document.createElement('tr');
+    const valStr = v.val !== null ? v.val.toFixed(3) : '--';
+    const mmStr = (v.min <= v.max) ? `${v.min.toFixed(2)} / ${v.max.toFixed(2)}` : '-- / --';
+
+    tr.innerHTML = `
+      <td><input type="checkbox" id="vis-${v.idx}" ${v.vis ? 'checked' : ''}></td>
+      <td>
+        <div class="g-pills">
+          <span class="g-pill ${chartVars[0].includes(v.idx) ? 'active-0' : ''}" id="pill-${v.idx}-0">G1</span>
+          <span class="g-pill ${chartVars[1].includes(v.idx) ? 'active-1' : ''}" id="pill-${v.idx}-1">G2</span>
+          <span class="g-pill ${chartVars[2].includes(v.idx) ? 'active-2' : ''}" id="pill-${v.idx}-2">G3</span>
+        </div>
+      </td>
+      <td>${v.idx}</td>
+      <td id="name-${v.idx}">${v.name}</td>
+      <td class="val-cell" id="val-${v.idx}">${valStr}</td>
+      <td class="minmax-cell" id="mm-${v.idx}">${mmStr}</td>
+    `;
+
+    tr.querySelector(`#vis-${v.idx}`).addEventListener('change', (e) => toggleVis(v.idx, e.target.checked));
+    tr.querySelector(`#pill-${v.idx}-0`).addEventListener('click', () => toggleChartVar(0, v.idx));
+    tr.querySelector(`#pill-${v.idx}-1`).addEventListener('click', () => toggleChartVar(1, v.idx));
+    tr.querySelector(`#pill-${v.idx}-2`).addEventListener('click', () => toggleChartVar(2, v.idx));
+
+    tbody.appendChild(tr);
+  }
+}
+
+function renderParamsTable() {
+  const q = document.getElementById('paramSearch').value.trim().toLowerCase();
+  const tbody = document.getElementById('paramsBody');
+  tbody.innerHTML = '';
+
+  for (const p of params) {
+    if (q && !p.name.toLowerCase().includes(q) && !String(p.idx).includes(q)) continue;
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${p.idx}</td>
+      <td>${p.name}</td>
+      <td class="minmax-cell">[${p.min} .. ${p.max}]</td>
+      <td><input type="number" step="any" class="param-input" id="pin-${p.idx}" value="${p.val}"></td>
+      <td><button type="button" class="primary" id="pbtn-${p.idx}">Send</button></td>
+      <td class="ack-badge" id="pack-${p.idx}">--</td>
+    `;
+
+    const sendParam = () => {
+      const val = parseFloat(document.getElementById(`pin-${p.idx}`).value);
+      if (Number.isNaN(val)) return;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'set', idx: p.idx, val }));
+        const st = document.getElementById(`pack-${p.idx}`);
+        if (st) { st.textContent = 'Sending...'; st.className = 'ack-badge'; }
+      }
+    };
+
+    tr.querySelector(`#pbtn-${p.idx}`).addEventListener('click', sendParam);
+    tr.querySelector(`#pin-${p.idx}`).addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') sendParam();
+    });
+
+    tbody.appendChild(tr);
+  }
+}
+
+function drawSingleChart(chartIdx) {
+  const canvas = document.getElementById(`canvas${chartIdx}`);
+  const legend = document.getElementById(`legend${chartIdx}`);
+  if (!canvas || !legend) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return;
+
+  canvas.width = Math.floor(rect.width * dpr);
+  canvas.height = Math.floor(rect.height * dpr);
+
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const W = rect.width;
+  const H = rect.height;
+
+  ctx.clearRect(0, 0, W, H);
+
+  const activeIds = chartVars[chartIdx].filter(id => id < vars.length);
+  legend.innerHTML = activeIds.map((id, i) => {
+    const v = vars[id];
+    const valTxt = v.val !== null ? v.val.toFixed(2) : '--';
+    return `<span class="legend-item">
+      <span class="legend-dot" style="background:${PALETTE[i]}"></span>
+      <span>${v.name}: <b>${valTxt}</b></span>
+    </span>`;
+  }).join('');
+
+  // Horizontal grid
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1;
+  for (let g = 1; g <= 3; g++) {
+    const y = (H / 4) * g;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y);
+    ctx.stroke();
+  }
+
+  if (activeIds.length === 0) {
+    ctx.fillStyle = '#64748b';
+    ctx.font = '12px sans-serif';
+    ctx.fillText(`No variables assigned to G${chartIdx + 1}`, 12, H / 2);
+    return;
+  }
+
+  // Compute chart min/max for Y auto-scaling
+  let yMin = Infinity;
+  let yMax = -Infinity;
+  for (const id of activeIds) {
+    for (const pt of vars[id].history) {
+      if (pt < yMin) yMin = pt;
+      if (pt > yMax) yMax = pt;
+    }
+  }
+
+  if (yMin === Infinity) return;
+  if (Math.abs(yMax - yMin) < 1e-6) {
+    yMin -= 1.0;
+    yMax += 1.0;
+  } else {
+    const pad = (yMax - yMin) * 0.1;
+    yMin -= pad;
+    yMax += pad;
+  }
+
+  const leftPad = 48;
+  const plotW = W - leftPad - 8;
+  const plotH = H - 14;
+
+  // Y-axis labels
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '10px monospace';
+  ctx.fillText(yMax.toFixed(2), 4, 12);
+  ctx.fillText(((yMax + yMin) / 2).toFixed(2), 4, H / 2 + 3);
+  ctx.fillText(yMin.toFixed(2), 4, H - 4);
+
+  // Plot series
+  activeIds.forEach((id, sIdx) => {
+    const hist = vars[id].history;
+    if (hist.length < 2) return;
+
+    ctx.strokeStyle = PALETTE[sIdx];
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+
+    const stepX = plotW / (MAX_HISTORY - 1);
+    const startOffset = MAX_HISTORY - hist.length;
+
+    hist.forEach((val, idx) => {
+      const x = leftPad + (startOffset + idx) * stepX;
+      const norm = (val - yMin) / (yMax - yMin);
+      const y = 7 + plotH * (1 - norm);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  });
+}
+
+function drawAllCharts() {
+  for (let c = 0; c < numVisibleCharts; c++) {
+    drawSingleChart(c);
+  }
+}
+
+function connectWS() {
+  const badge = document.getElementById('connBadge');
+  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  ws = new WebSocket(`${proto}${location.host}/ws`);
+
+  ws.onopen = () => {
+    badge.textContent = 'Connected';
+    badge.classList.add('ok');
+    sendSub();
+  };
+
+  ws.onclose = () => {
+    badge.textContent = 'Disconnected';
+    badge.classList.remove('ok');
+    document.getElementById('hzText').textContent = '-- Hz';
+    setTimeout(connectWS, 1500);
+  };
+
+  ws.onmessage = (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+
+    if (msg.type === 'schema') {
+      if (Array.isArray(msg.vars) && msg.vars.length > 0) {
+        if (msg.vars.length !== vars.length) {
+          const prevVis = vars.map(v => v.vis);
+          vars = createVarsArray(msg.vars.length);
+          vars.forEach((v, i) => {
+            v.vis = i < prevVis.length ? prevVis[i] : (i < 8);
+          });
+          for (let c = 0; c < 3; c++) {
+            chartVars[c] = chartVars[c].filter(id => id < vars.length);
+          }
+        }
+        msg.vars.forEach((name, i) => {
+          vars[i].name = name;
+        });
+        renderVarsTable();
+        sendSub();
+      }
+      if (Array.isArray(msg.params)) {
+        params = msg.params;
+        renderParamsTable();
+      }
+      drawAllCharts();
+    } else if (msg.type === 'data' && Array.isArray(msg.v)) {
+      const now = performance.now();
+      if (lastMsgTime > 0) {
+        const instHz = 1000 / (now - lastMsgTime);
+        emaHz = emaHz === 0 ? instHz : (0.8 * emaHz + 0.2 * instHz);
+        document.getElementById('hzText').textContent = `${emaHz.toFixed(1)} Hz`;
+      }
+      lastMsgTime = now;
+
+      for (const pair of msg.v) {
+        const idx = pair[0];
+        const val = pair[1];
+        if (idx < 0 || idx >= vars.length) continue;
+
+        const v = vars[idx];
+        v.val = val;
+        if (val < v.min) v.min = val;
+        if (val > v.max) v.max = val;
+        v.history.push(val);
+        if (v.history.length > MAX_HISTORY) v.history.shift();
+
+        const valEl = document.getElementById(`val-${idx}`);
+        const mmEl = document.getElementById(`mm-${idx}`);
+        if (valEl) valEl.textContent = val.toFixed(3);
+        if (mmEl) mmEl.textContent = `${v.min.toFixed(2)} / ${v.max.toFixed(2)}`;
+      }
+      drawAllCharts();
+    } else if (msg.type === 'ack') {
+      const inp = document.getElementById(`pin-${msg.idx}`);
+      const st = document.getElementById(`pack-${msg.idx}`);
+      if (inp) inp.value = msg.val;
+      if (st) {
+        if (msg.status === 0) {
+          st.textContent = 'OK';
+          st.className = 'ack-badge ack-ok';
+        } else if (msg.status === 1) {
+          st.textContent = `Clamped (${msg.val})`;
+          st.className = 'ack-badge ack-clamp';
+        } else {
+          st.textContent = 'Error';
+          st.className = 'ack-badge ack-err';
+        }
+      }
+    }
+  };
+}
+
+// Global controls
+document.getElementById('varSearch').addEventListener('input', renderVarsTable);
+document.getElementById('paramSearch').addEventListener('input', renderParamsTable);
+document.getElementById('btnResetMinMax').addEventListener('click', resetMinMax);
+
+document.getElementById('btnFirst8').addEventListener('click', () => {
+  vars.forEach((v, i) => { v.vis = i < 8; });
+  renderVarsTable();
+  sendSub();
+});
+document.getElementById('btnAll').addEventListener('click', () => {
+  vars.forEach(v => { v.vis = true; });
+  renderVarsTable();
+  sendSub();
+});
+document.getElementById('btnNone').addEventListener('click', () => {
+  vars.forEach(v => { v.vis = false; });
+  chartVars[0] = []; chartVars[1] = []; chartVars[2] = [];
+  renderVarsTable();
+  drawAllCharts();
+  sendSub();
+});
+
+document.getElementById('btnToggleCharts').addEventListener('click', (e) => {
+  numVisibleCharts = numVisibleCharts === 3 ? 2 : 3;
+  document.getElementById('chartBox2').classList.toggle('hidden', numVisibleCharts === 2);
+  e.target.textContent = numVisibleCharts === 3 ? 'Show 2 Charts' : 'Show 3 Charts';
+  drawAllCharts();
+});
+
+window.addEventListener('resize', drawAllCharts);
+
+renderVarsTable();
+connectWS();
+</script>
+</body>
+</html>

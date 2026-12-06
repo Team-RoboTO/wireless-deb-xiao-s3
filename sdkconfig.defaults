@@ -29,3 +29,6 @@ CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
 # These two configurations disable the phy pll track feature, only used for experimental
 CONFIG_ESP_PHY_DEBUG=y
 CONFIG_ESP_PHY_DISABLE_PLL_TRACK=y
+
+CONFIG_HTTPD_WS_SUPPORT=y
+CONFIG_LWIP_MAX_SOCKETS=16

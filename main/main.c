@@ -19,6 +19,7 @@
 #include "main/timer.h"
 #include "main/wifi_configuration.h"
 #include "main/wifi_handle.h"
+#include "main/web_telemetry.h"
 
 #include "components/corsacOTA/src/corsacOTA.h"
 
@@ -100,10 +101,15 @@ void app_main() {
 
     ESP_ERROR_CHECK(nvs_flash_init());
 
+wifi_init();
+ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
+
 #if (USE_UART_BRIDGE == 1)
     uart_bridge_init();
+#else 
+    ESP_ERROR_CHECK(web_telemetry_start());
 #endif
-    wifi_init();
+    
     DAP_Setup();
     timer_init();
 
