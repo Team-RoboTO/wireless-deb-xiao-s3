@@ -10,13 +10,18 @@ set(COMPONENT_ADD_INCLUDEDIRS "${PROJECT_PATH}" ".")
 set(COMPONENT_EMBED_TXTFILES "web/index.html")
 
 if(IDF_TARGET STREQUAL "esp32s3")
-		set(TELEMETRY_DIR "${CMAKE_CURRENT_LIST_DIR}/../telemetry")
+    set(TELEMETRY_DIR "${CMAKE_CURRENT_LIST_DIR}/../telemetry")
 
-		list(APPEND COMPONENT_SRCS
-				"${TELEMETRY_DIR}/telemetry.c"
-				"${TELEMETRY_DIR}/telemetry_esp.c")
-		list(APPEND COMPONENT_PRIV_INCLUDEDIRS "${TELEMETRY_DIR}")
-		list(APPEND COMPONENT_PRIV_REQUIRES esp_driver_uart)
+    list(APPEND COMPONENT_SRCS
+        "${TELEMETRY_DIR}/telemetry.c"
+        "${TELEMETRY_DIR}/telemetry_esp.c")
+    list(APPEND COMPONENT_PRIV_INCLUDEDIRS "${TELEMETRY_DIR}")
+
+    # Declaring a dependency disables ESP-IDF's implicit requirements for main.
+    set(COMPONENT_PRIV_REQUIRES
+        DAP USBIP corsacOTA elaphureLink
+        app_update esp_driver_uart esp_event esp_http_server esp_netif
+        esp_partition esp_ringbuf esp_timer esp_wifi lwip mbedtls nvs_flash)
 endif()
 
 register_component()
