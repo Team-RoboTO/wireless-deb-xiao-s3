@@ -21,6 +21,10 @@
 #include "main/wifi_handle.h"
 #include "main/web_telemetry.h"
 
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && (USE_UART_BRIDGE == 0)
+#include "telemetry_esp.h"
+#endif
+
 #include "components/corsacOTA/src/corsacOTA.h"
 
 #include "freertos/FreeRTOS.h"
@@ -100,6 +104,13 @@ void app_main() {
     // }
 
     ESP_ERROR_CHECK(nvs_flash_init());
+
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && (USE_UART_BRIDGE == 0)
+    ESP_ERROR_CHECK(telemetry_esp32_init_uart_rx());
+    BaseType_t telemetry_task_created =
+        xTaskCreate(TelemetryEspTaskReceive, "telemetry_rx", 4096, NULL, 3, NULL);
+    ESP_ERROR_CHECK(telemetry_task_created == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+#endif
 
 wifi_init();
 ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));

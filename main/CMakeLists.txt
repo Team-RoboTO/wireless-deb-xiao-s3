@@ -25,3 +25,9 @@ if(IDF_TARGET STREQUAL "esp32s3")
 endif()
 
 register_component()
+
+if(IDF_TARGET STREQUAL "esp32s3")
+    # XIAO D6 is TX and D7 is RX.
+    set_source_files_properties("${TELEMETRY_DIR}/telemetry_esp.c" PROPERTIES
+        COMPILE_DEFINITIONS "TELEMETRY_ESP_UART_TX_PIN=43;TELEMETRY_ESP_UART_RX_PIN=44")
+endif()

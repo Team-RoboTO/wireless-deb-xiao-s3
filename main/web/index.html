@@ -75,6 +75,8 @@
     gap: 8px;
   }
   .card-title { font-size: 14px; font-weight: 600; }
+  .card[hidden] { display: none; }
+  .layout:has(#paramsCard[hidden]) { grid-template-columns: minmax(0, 1fr); }
 
   .charts-grid {
     display: flex;
@@ -207,7 +209,7 @@
 <body>
 
 <header>
-  <h1>ESP32 &rarr; STM32 Telemetry &amp; Tuning (10 Hz)</h1>
+  <h1>STM32 Telemetry (10 Hz)</h1>
   <div class="status-bar">
     <span class="hz-badge" id="hzText">-- Hz</span>
     <span class="conn-badge" id="connBadge">Disconnected</span>
@@ -218,7 +220,7 @@
   <!-- LEFT COLUMN: CHARTS + TELEMETRY VARIABLES -->
   <div class="card">
     <div class="card-header">
-      <span class="card-title" id="activeCountTitle">Telemetry Variables (8/60 active)</span>
+      <span class="card-title" id="activeCountTitle">Telemetry Variables</span>
       <div class="toolbar">
         <span style="color:var(--muted);font-size:11px;">Assign G1/G2/G3 (max 4/chart)</span>
         <button id="btnToggleCharts" type="button">Show 2 Charts</button>
@@ -255,7 +257,7 @@
     </div>
 
     <div class="toolbar">
-      <input type="text" id="varSearch" placeholder="Search variable (e.g. V_bus, Dummy, var_12)...">
+      <input type="text" id="varSearch" placeholder="Search by variable name or ID">
       <button type="button" id="btnFirst8">First 8</button>
       <button type="button" id="btnAll">All</button>
       <button type="button" id="btnNone">None</button>
@@ -270,7 +272,9 @@
             <th>Charts</th>
             <th>#</th>
             <th>Name</th>
-            <th>Value (f32)</th>
+            <th>Type</th>
+            <th>Access</th>
+            <th>Value</th>
             <th>Min / Max</th>
           </tr>
         </thead>
@@ -280,7 +284,7 @@
   </div>
 
   <!-- RIGHT COLUMN: TUNING PARAMETERS -->
-  <div class="card">
+  <div class="card" id="paramsCard" hidden>
     <div class="card-header">
       <span class="card-title">STM32 Parameters (Realtime Tuning)</span>
     </div>
@@ -314,41 +318,36 @@ let ws = null;
 let numVisibleCharts = 3;
 let lastMsgTime = 0;
 let emaHz = 0;
+let lastSampleTime = null;
+let defaultSelection = 'first';
 
-function createVarsArray(count) {
-  return Array.from({ length: count }, (_, i) => ({
-    idx: i,
-    name: `var_${String(i).padStart(2, '0')}`,
-    vis: i < 8,
-    val: null,
-    min: Infinity,
-    max: -Infinity,
-    history: []
-  }));
-}
-
-let vars = createVarsArray(60);
+const vars = new Map();
 
 // Default chart assignments
 const chartVars = [
-  [0, 5], // G1: V_bus_V, Duty_Cycle
-  [1, 2], // G2: I_phaseA_A, I_phaseB_A
-  [6, 7]  // G3: Dummy_Counter, Dummy_Random
+  [0, 5],
+  [1, 2],
+  [6, 7]
 ];
 
 let params = [];
 
-function sendSub() {
-  const active = vars.filter(v => v.vis).map(v => v.idx);
+function sendSub(added = null) {
+  const active = Array.from(vars.values()).filter(v => v.vis).map(v => v.idx);
   document.getElementById('activeCountTitle').textContent =
-    `Telemetry Variables (${active.length}/${vars.length} active)`;
+    vars.size ? `Telemetry Variables (${active.length}/${vars.size} active)` : 'Waiting for telemetry metadata';
   if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'sub', vars: active }));
+    const ids = added ? added.filter(v => v.vis).map(v => v.idx) : active;
+    if (added && ids.length === 0) return;
+    // Keep commands below the server's 2048-byte receive limit.
+    for (let offset = 0; offset < ids.length || offset === 0; offset += 256) {
+      ws.send(JSON.stringify({ type: 'sub', vars: ids.slice(offset, offset + 256), append: added !== null || offset > 0 }));
+    }
   }
 }
 
 function resetMinMax() {
-  for (const v of vars) {
+  for (const v of vars.values()) {
     v.min = Infinity;
     v.max = -Infinity;
     const mmEl = document.getElementById(`mm-${v.idx}`);
@@ -357,7 +356,7 @@ function resetMinMax() {
 }
 
 function toggleVis(idx, checked) {
-  vars[idx].vis = checked;
+  vars.get(idx).vis = checked;
   if (!checked) {
     for (let c = 0; c < 3; c++) {
       chartVars[c] = chartVars[c].filter(id => id !== idx);
@@ -377,8 +376,8 @@ function toggleChartVar(chartIdx, varIdx) {
       list.shift();
     }
     list.push(varIdx);
-    if (!vars[varIdx].vis) {
-      vars[varIdx].vis = true;
+    if (!vars.get(varIdx).vis) {
+      vars.get(varIdx).vis = true;
       const cb = document.getElementById(`vis-${varIdx}`);
       if (cb) cb.checked = true;
       sendSub();
@@ -390,15 +389,15 @@ function toggleChartVar(chartIdx, varIdx) {
 
 function clearChart(chartIdx) {
   for (const id of chartVars[chartIdx]) {
-    if (vars[id]) {
-      vars[id].history = [];
+    if (vars.has(id)) {
+      vars.get(id).history = [];
     }
   }
   drawAllCharts();
 }
 
 function updateChartPillsUI() {
-  for (let i = 0; i < vars.length; i++) {
+  for (const i of vars.keys()) {
     for (let c = 0; c < 3; c++) {
       const pill = document.getElementById(`pill-${i}-${c}`);
       if (!pill) continue;
@@ -407,12 +406,21 @@ function updateChartPillsUI() {
   }
 }
 
+function variablesById() {
+  return Array.from(vars.values()).sort((a, b) => a.idx - b.idx);
+}
+
+function typeLabel(type) {
+  const kind = ['i', 'u', 'f', 'bool'][type & 3];
+  return kind === 'bool' ? kind : kind + (8 << ((type >> 2) & 3));
+}
+
 function renderVarsTable() {
   const q = document.getElementById('varSearch').value.trim().toLowerCase();
   const tbody = document.getElementById('varsBody');
   tbody.innerHTML = '';
 
-  for (const v of vars) {
+  for (const v of variablesById()) {
     if (q && !v.name.toLowerCase().includes(q) && !String(v.idx).includes(q)) continue;
 
     const tr = document.createElement('tr');
@@ -429,11 +437,14 @@ function renderVarsTable() {
         </div>
       </td>
       <td>${v.idx}</td>
-      <td id="name-${v.idx}">${v.name}</td>
+      <td id="name-${v.idx}"></td>
+      <td>${typeLabel(v.type)}</td>
+      <td>${v.writable ? 'Read/write' : 'Read-only'}</td>
       <td class="val-cell" id="val-${v.idx}">${valStr}</td>
       <td class="minmax-cell" id="mm-${v.idx}">${mmStr}</td>
     `;
 
+    tr.querySelector(`#name-${v.idx}`).textContent = v.name;
     tr.querySelector(`#vis-${v.idx}`).addEventListener('change', (e) => toggleVis(v.idx, e.target.checked));
     tr.querySelector(`#pill-${v.idx}-0`).addEventListener('click', () => toggleChartVar(0, v.idx));
     tr.querySelector(`#pill-${v.idx}-1`).addEventListener('click', () => toggleChartVar(1, v.idx));
@@ -454,25 +465,36 @@ function renderParamsTable() {
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>${p.idx}</td>
-      <td>${p.name}</td>
-      <td class="minmax-cell">[${p.min} .. ${p.max}]</td>
-      <td><input type="number" step="any" class="param-input" id="pin-${p.idx}" value="${p.val}"></td>
+      <td class="param-name"></td>
+      <td class="minmax-cell">${p.min === undefined ? '--' : `[${p.min} .. ${p.max}]`}</td>
+      <td><input type="number" step="any" class="param-input" id="pin-${p.idx}"></td>
       <td><button type="button" class="primary" id="pbtn-${p.idx}">Send</button></td>
       <td class="ack-badge" id="pack-${p.idx}">--</td>
     `;
 
+    tr.querySelector('.param-name').textContent = p.name;
+    const input = tr.querySelector(`#pin-${p.idx}`);
+    const button = tr.querySelector(`#pbtn-${p.idx}`);
+    const badge = tr.querySelector(`#pack-${p.idx}`);
+    input.setAttribute('aria-label', p.name);
+    input.value = p.draft ?? p.val ?? '';
+    input.addEventListener('input', () => { p.draft = input.value; });
+    badge.textContent = p.statusText ?? '--';
+    badge.className = p.statusClass ?? 'ack-badge';
+    button.disabled = p.pending ?? false;
+
     const sendParam = () => {
-      const val = parseFloat(document.getElementById(`pin-${p.idx}`).value);
-      if (Number.isNaN(val)) return;
-      if (ws && ws.readyState === WebSocket.OPEN) {
+      const val = input.valueAsNumber;
+      if (!p.pending && Number.isFinite(val) && ws?.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'set', idx: p.idx, val }));
-        const st = document.getElementById(`pack-${p.idx}`);
-        if (st) { st.textContent = 'Sending...'; st.className = 'ack-badge'; }
+        p.pending = button.disabled = true;
+        p.statusText = badge.textContent = 'Sending…';
+        p.statusClass = badge.className = 'ack-badge';
       }
     };
 
-    tr.querySelector(`#pbtn-${p.idx}`).addEventListener('click', sendParam);
-    tr.querySelector(`#pin-${p.idx}`).addEventListener('keydown', (e) => {
+    button.addEventListener('click', sendParam);
+    input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') sendParam();
     });
 
@@ -499,15 +521,17 @@ function drawSingleChart(chartIdx) {
 
   ctx.clearRect(0, 0, W, H);
 
-  const activeIds = chartVars[chartIdx].filter(id => id < vars.length);
-  legend.innerHTML = activeIds.map((id, i) => {
-    const v = vars[id];
+  const activeIds = chartVars[chartIdx].filter(id => vars.has(id));
+  legend.replaceChildren();
+  activeIds.forEach((id, i) => {
+    const v = vars.get(id);
     const valTxt = v.val !== null ? v.val.toFixed(2) : '--';
-    return `<span class="legend-item">
-      <span class="legend-dot" style="background:${PALETTE[i]}"></span>
-      <span>${v.name}: <b>${valTxt}</b></span>
-    </span>`;
-  }).join('');
+    const item = document.createElement('span');
+    item.className = 'legend-item';
+    item.innerHTML = `<span class="legend-dot" style="background:${PALETTE[i]}"></span><span></span>`;
+    item.lastElementChild.textContent = `${v.name}: ${valTxt}`;
+    legend.appendChild(item);
+  });
 
   // Horizontal grid
   ctx.strokeStyle = '#1e293b';
@@ -531,7 +555,7 @@ function drawSingleChart(chartIdx) {
   let yMin = Infinity;
   let yMax = -Infinity;
   for (const id of activeIds) {
-    for (const pt of vars[id].history) {
+    for (const pt of vars.get(id).history) {
       if (pt < yMin) yMin = pt;
       if (pt > yMax) yMax = pt;
     }
@@ -560,7 +584,7 @@ function drawSingleChart(chartIdx) {
 
   // Plot series
   activeIds.forEach((id, sIdx) => {
-    const hist = vars[id].history;
+    const hist = vars.get(id).history;
     if (hist.length < 2) return;
 
     ctx.strokeStyle = PALETTE[sIdx];
@@ -587,14 +611,41 @@ function drawAllCharts() {
   }
 }
 
+function registerVariables(entries, previousVars) {
+  const added = [];
+  for (const { idx, name, type, writable } of entries) {
+    if (!Number.isInteger(idx) || idx < 0 || idx > 65535 || typeof name !== 'string' || vars.has(idx)) continue;
+
+    const previous = previousVars.get(idx);
+    const selected = defaultSelection === 'all' || (defaultSelection === 'first' && vars.size < 8);
+    const vis = previous?.name === name && previous.type === type ? previous.vis : selected;
+    const v = {
+      idx, name, type, writable, vis, val: null, min: Infinity, max: -Infinity, history: []
+    };
+    vars.set(idx, v);
+    added.push(v);
+  }
+  if (added.length > 0) {
+    renderVarsTable();
+    sendSub(added);
+    drawAllCharts();
+  }
+}
+
 function connectWS() {
   const badge = document.getElementById('connBadge');
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  const previousVars = new Map(vars);
   ws = new WebSocket(`${proto}${location.host}/ws`);
 
   ws.onopen = () => {
     badge.textContent = 'Connected';
     badge.classList.add('ok');
+    vars.clear();
+    params = [];
+    document.getElementById('paramsCard').hidden = true;
+    renderVarsTable();
+    drawAllCharts();
     sendSub();
   };
 
@@ -602,6 +653,9 @@ function connectWS() {
     badge.textContent = 'Disconnected';
     badge.classList.remove('ok');
     document.getElementById('hzText').textContent = '-- Hz';
+    lastMsgTime = 0;
+    lastSampleTime = null;
+    emaHz = 0;
     setTimeout(connectWS, 1500);
   };
 
@@ -609,44 +663,51 @@ function connectWS() {
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
 
-    if (msg.type === 'schema') {
-      if (Array.isArray(msg.vars) && msg.vars.length > 0) {
-        if (msg.vars.length !== vars.length) {
-          const prevVis = vars.map(v => v.vis);
-          vars = createVarsArray(msg.vars.length);
-          vars.forEach((v, i) => {
-            v.vis = i < prevVis.length ? prevVis[i] : (i < 8);
-          });
-          for (let c = 0; c < 3; c++) {
-            chartVars[c] = chartVars[c].filter(id => id < vars.length);
-          }
-        }
-        msg.vars.forEach((name, i) => {
-          vars[i].name = name;
-        });
-        renderVarsTable();
-        sendSub();
+    if (msg.type === 'metadata' && Array.isArray(msg.vars)) {
+      registerVariables(msg.vars, previousVars);
+      const writable = variablesById().filter(v => v.writable && v.type === 0x8a);
+      if (writable.length !== params.length) {
+        const existing = new Map(params.map(p => [p.idx, p]));
+        params = writable.map(v => existing.get(v.idx) ?? { idx: v.idx, name: v.name });
+        document.getElementById('paramsCard').hidden = params.length === 0;
+        renderParamsTable();
+      }
+    } else if (msg.type === 'schema') {
+      if (Array.isArray(msg.vars)) {
+        const demo = msg.vars.map((name, idx) => ({ idx, name, type: 0x0a, writable: false }));
+        registerVariables(demo, previousVars);
       }
       if (Array.isArray(msg.params)) {
         params = msg.params;
+        document.getElementById('paramsCard').hidden = params.length === 0;
         renderParamsTable();
       }
       drawAllCharts();
     } else if (msg.type === 'data' && Array.isArray(msg.v)) {
-      const now = performance.now();
-      if (lastMsgTime > 0) {
-        const instHz = 1000 / (now - lastMsgTime);
-        emaHz = emaHz === 0 ? instHz : (0.8 * emaHz + 0.2 * instHz);
-        document.getElementById('hzText').textContent = `${emaHz.toFixed(1)} Hz`;
+      if (msg.t !== lastSampleTime) {
+        const now = performance.now();
+        if (lastMsgTime > 0 && now > lastMsgTime) {
+          const instHz = 1000 / (now - lastMsgTime);
+          emaHz = emaHz === 0 ? instHz : (0.8 * emaHz + 0.2 * instHz);
+          document.getElementById('hzText').textContent = `${emaHz.toFixed(1)} Hz`;
+        }
+        lastMsgTime = now;
+        lastSampleTime = msg.t;
       }
-      lastMsgTime = now;
 
       for (const pair of msg.v) {
         const idx = pair[0];
         const val = pair[1];
-        if (idx < 0 || idx >= vars.length) continue;
-
-        const v = vars[idx];
+        const v = vars.get(idx);
+        if (!v || !Number.isFinite(val)) continue;
+        if (v.val === null && v.writable) {
+          const p = params.find(p => p.idx === idx);
+          if (p && p.draft === undefined && !p.pending) {
+            p.val = val;
+            const input = document.getElementById(`pin-${idx}`);
+            if (input) input.value = val;
+          }
+        }
         v.val = val;
         if (val < v.min) v.min = val;
         if (val > v.max) v.max = val;
@@ -660,20 +721,31 @@ function connectWS() {
       }
       drawAllCharts();
     } else if (msg.type === 'ack') {
+      const p = params.find(p => p.idx === msg.idx);
+      if (!p) return;
       const inp = document.getElementById(`pin-${msg.idx}`);
       const st = document.getElementById(`pack-${msg.idx}`);
-      if (inp) inp.value = msg.val;
+      const button = document.getElementById(`pbtn-${msg.idx}`);
+      p.pending = false;
+      if (button) button.disabled = false;
+      if ((msg.status === 0 || msg.status === 1) && Number.isFinite(msg.val)) {
+        p.val = msg.val;
+        p.draft = undefined;
+        if (inp) inp.value = msg.val;
+      }
+      if (msg.status === 0) {
+        p.statusText = 'OK';
+        p.statusClass = 'ack-badge ack-ok';
+      } else if (msg.status === 1) {
+        p.statusText = `Clamped (${msg.val})`;
+        p.statusClass = 'ack-badge ack-clamp';
+      } else {
+        p.statusText = msg.error ?? 'Error';
+        p.statusClass = 'ack-badge ack-err';
+      }
       if (st) {
-        if (msg.status === 0) {
-          st.textContent = 'OK';
-          st.className = 'ack-badge ack-ok';
-        } else if (msg.status === 1) {
-          st.textContent = `Clamped (${msg.val})`;
-          st.className = 'ack-badge ack-clamp';
-        } else {
-          st.textContent = 'Error';
-          st.className = 'ack-badge ack-err';
-        }
+        st.textContent = p.statusText;
+        st.className = p.statusClass;
       }
     }
   };
@@ -685,16 +757,19 @@ document.getElementById('paramSearch').addEventListener('input', renderParamsTab
 document.getElementById('btnResetMinMax').addEventListener('click', resetMinMax);
 
 document.getElementById('btnFirst8').addEventListener('click', () => {
-  vars.forEach((v, i) => { v.vis = i < 8; });
+  defaultSelection = 'first';
+  variablesById().forEach((v, i) => { v.vis = i < 8; });
   renderVarsTable();
   sendSub();
 });
 document.getElementById('btnAll').addEventListener('click', () => {
+  defaultSelection = 'all';
   vars.forEach(v => { v.vis = true; });
   renderVarsTable();
   sendSub();
 });
 document.getElementById('btnNone').addEventListener('click', () => {
+  defaultSelection = 'none';
   vars.forEach(v => { v.vis = false; });
   chartVars[0] = []; chartVars[1] = []; chartVars[2] = [];
   renderVarsTable();
