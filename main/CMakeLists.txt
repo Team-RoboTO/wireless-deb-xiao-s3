@@ -7,12 +7,15 @@ if(CONFIG_USE_WEBSOCKET_DAP)
 endif()
 
 set(COMPONENT_ADD_INCLUDEDIRS "${PROJECT_PATH}" ".")
+if(IDF_TARGET MATCHES "^(esp32|esp32c3|esp32s3)$")
+    list(APPEND COMPONENT_SRCS web_telemetry.c)
+    set(COMPONENT_EMBED_TXTFILES "web/index.html")
+endif()
+
 if(IDF_TARGET STREQUAL "esp32s3")
     set(TELEMETRY_DIR "${CMAKE_CURRENT_LIST_DIR}/../telemetry")
-    set(COMPONENT_EMBED_TXTFILES "web/index.html")
 
     list(APPEND COMPONENT_SRCS
-        web_telemetry.c
         "${TELEMETRY_DIR}/telemetry.c"
         "${TELEMETRY_DIR}/telemetry_esp.c")
     list(APPEND COMPONENT_PRIV_INCLUDEDIRS "${TELEMETRY_DIR}")

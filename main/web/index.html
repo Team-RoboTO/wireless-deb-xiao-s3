@@ -769,7 +769,11 @@ document.getElementById('btnToggleCharts').addEventListener('click', (e) => {
 window.addEventListener('resize', drawAllCharts);
 
 renderVarsTable();
-connectWS();
+if (document.querySelector('meta[name="live-telemetry"][content="unavailable"]')) {
+  document.getElementById('connBadge').textContent = 'Live telemetry unavailable on this target';
+} else {
+  connectWS();
+}
 </script>
 </body>
 </html>

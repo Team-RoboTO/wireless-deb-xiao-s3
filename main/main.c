@@ -19,9 +19,9 @@
 #include "main/timer.h"
 #include "main/wifi_configuration.h"
 #include "main/wifi_handle.h"
+#include "main/web_telemetry.h"
 
 #if defined(CONFIG_IDF_TARGET_ESP32S3) && (USE_UART_BRIDGE == 0)
-#include "main/web_telemetry.h"
 #include "telemetry_esp.h"
 #endif
 
@@ -119,6 +119,11 @@ ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
     uart_bridge_init();
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
     ESP_ERROR_CHECK(web_telemetry_start());
+#elif defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32C3)
+    esp_err_t dashboard_err = web_telemetry_start();
+    if (dashboard_err != ESP_OK) {
+        ESP_LOGW("WEB_TELEM", "Dashboard unavailable: %s", esp_err_to_name(dashboard_err));
+    }
 #endif
     
     DAP_Setup();
