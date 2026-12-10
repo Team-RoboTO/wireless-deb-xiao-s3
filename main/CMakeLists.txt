@@ -1,16 +1,13 @@
 set(COMPONENT_SRCS
     main.c timer.c tcp_server.c usbip_server.c DAP_handle.c
-    uart_bridge.c wifi_handle.c)
+    uart_bridge.c wifi_handle.c web_telemetry.c)
 
 if(CONFIG_USE_WEBSOCKET_DAP)
     list(APPEND COMPONENT_SRCS "websocket_server.c")
 endif()
 
 set(COMPONENT_ADD_INCLUDEDIRS "${PROJECT_PATH}" ".")
-if(IDF_TARGET MATCHES "^(esp32|esp32c3|esp32s3)$")
-    list(APPEND COMPONENT_SRCS web_telemetry.c)
-    set(COMPONENT_EMBED_TXTFILES "web/index.html")
-endif()
+set(COMPONENT_EMBED_TXTFILES "web/index.html")
 
 if(IDF_TARGET STREQUAL "esp32s3")
     set(TELEMETRY_DIR "${CMAKE_CURRENT_LIST_DIR}/../telemetry")

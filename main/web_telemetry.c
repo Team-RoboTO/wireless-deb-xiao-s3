@@ -29,38 +29,6 @@ static const char *TAG = "WEB_TELEM";
 extern const uint8_t index_html_start[] asm("_binary_index_html_start");
 extern const uint8_t index_html_end[]   asm("_binary_index_html_end");
 
-static httpd_handle_t s_httpd;
-
-static esp_err_t http_index_handler(httpd_req_t *req) {
-    size_t html_len = (size_t)(index_html_end - index_html_start);
-    if (html_len > 0 && index_html_start[html_len - 1] == '\0') {
-        html_len--;
-    }
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-#ifdef CONFIG_IDF_TARGET_ESP32S3
-    return httpd_resp_send(req, (const char *)index_html_start, html_len);
-#else
-    static const char marker[] = "<meta name=\"live-telemetry\" content=\"unavailable\">\n";
-    const char *html = (const char *)index_html_start;
-    // ESP-IDF embeds text files with a terminating NUL.
-    const char *head_end = strstr(html, "</head>");
-    if (head_end == NULL) {
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Invalid dashboard HTML");
-    }
-    size_t prefix_len = (size_t)(head_end - html);
-    esp_err_t err = httpd_resp_send_chunk(req, html, prefix_len);
-    if (err == ESP_OK) {
-        err = httpd_resp_send_chunk(req, marker, sizeof(marker) - 1);
-    }
-    if (err == ESP_OK) {
-        err = httpd_resp_send_chunk(req, head_end, html_len - prefix_len);
-    }
-    return err == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : err;
-#endif
-}
-
-#ifdef CONFIG_IDF_TARGET_ESP32S3
 #define MAX_WS_CLIENTS 4
 #define WS_FRAME_SIZE 1600
 #define WS_COMMAND_SIZE 2048
@@ -68,11 +36,14 @@ static esp_err_t http_index_handler(httpd_req_t *req) {
 typedef struct {
     int fd;
     uint32_t *subscribed;
+#ifdef CONFIG_IDF_TARGET_ESP32S3
     size_t schema_revision;
     size_t schema_next_id;
+#endif
 } ws_client_t;
 
 /* Client state and message buffers are used only by the HTTP server task. */
+static httpd_handle_t s_httpd;
 static ws_client_t s_clients[MAX_WS_CLIENTS];
 static char s_frame[WS_FRAME_SIZE];
 static atomic_bool s_push_pending;
@@ -103,6 +74,7 @@ static ws_client_t *ws_register_client(int fd) {
     return client;
 }
 
+#ifdef CONFIG_IDF_TARGET_ESP32S3
 static esp_err_t ws_send_text(int fd, const char *text, size_t len) {
     httpd_ws_frame_t frame = {
         .final = true,
@@ -178,7 +150,6 @@ static esp_err_t ws_send_schema(ws_client_t *client, size_t count, size_t announ
     client->schema_next_id = id;
     return ESP_OK;
 }
-
 static esp_err_t ws_subscribe(ws_client_t *client, const char *json) {
     const char *list = strstr(json, "\"vars\"");
     if (list == NULL || (list = strchr(list, '[')) == NULL) {
@@ -296,11 +267,25 @@ static esp_err_t ws_handle_client_json(ws_client_t *client, const char *json) {
     return ESP_OK;
 }
 
+#endif
+
+static esp_err_t http_index_handler(httpd_req_t *req) {
+    size_t html_len = (size_t)(index_html_end - index_html_start);
+    if (html_len > 0 && index_html_start[html_len - 1] == '\0') {
+        html_len--;
+    }
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    return httpd_resp_send(req, (const char *)index_html_start, html_len);
+}
+
 static esp_err_t ws_endpoint_handler(httpd_req_t *req) {
     int fd = httpd_req_to_sockfd(req);
+#ifdef CONFIG_IDF_TARGET_ESP32S3
     if (httpd_ws_get_fd_info(s_httpd, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "WebSocket upgrade required");
     }
+#endif
     ws_client_t *client = ws_find_client(fd);
     if (client == NULL) {
         client = ws_register_client(fd);
@@ -326,10 +311,12 @@ static esp_err_t ws_endpoint_handler(httpd_req_t *req) {
 
     frame.payload = (uint8_t *)buf;
     err = httpd_ws_recv_frame(req, &frame, frame.len);
+#ifdef CONFIG_IDF_TARGET_ESP32S3
     if (err == ESP_OK && frame.type == HTTPD_WS_TYPE_TEXT) {
         buf[frame.len] = '\0';
         err = ws_handle_client_json(client, buf);
     }
+#endif
     free(buf);
     return err;
 }
@@ -343,6 +330,7 @@ static void on_ws_client_close(httpd_handle_t hd, int fd) {
     close(fd);
 }
 
+#ifdef CONFIG_IDF_TARGET_ESP32S3
 static esp_err_t ws_send_samples(const ws_client_t *client, size_t count, uint32_t ts_ms) {
     const size_t start = snprintf(s_frame, sizeof(s_frame), "{\"type\":\"data\",\"t\":%lu,\"v\":[",
                                   (unsigned long)ts_ms);
@@ -424,22 +412,18 @@ static void web_telemetry_tx_task(void *arg) {
 #endif
 
 esp_err_t web_telemetry_start(void) {
-#ifdef CONFIG_IDF_TARGET_ESP32S3
     for (size_t i = 0; i < MAX_WS_CLIENTS; i++) {
         s_clients[i].fd = -1;
     }
-#endif
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 80;
     config.ctrl_port = 32769;
     config.max_open_sockets = 7;
     config.lru_purge_enable = true;
-#ifdef CONFIG_IDF_TARGET_ESP32S3
     config.close_fn = on_ws_client_close;
-    config.core_id = 0;
-#endif
     config.task_priority = 1;
+    config.core_id = 0;
 
     esp_err_t err = httpd_start(&s_httpd, &config);
     if (err != ESP_OK) {
@@ -451,17 +435,17 @@ esp_err_t web_telemetry_start(void) {
         .method = HTTP_GET,
         .handler = http_index_handler,
     };
-    err = httpd_register_uri_handler(s_httpd, &index);
-#ifdef CONFIG_IDF_TARGET_ESP32S3
     const httpd_uri_t websocket = {
         .uri = "/ws",
         .method = HTTP_GET,
         .handler = ws_endpoint_handler,
         .is_websocket = true,
     };
+    err = httpd_register_uri_handler(s_httpd, &index);
     if (err == ESP_OK) {
         err = httpd_register_uri_handler(s_httpd, &websocket);
     }
+#ifdef CONFIG_IDF_TARGET_ESP32S3
     if (err == ESP_OK &&
         xTaskCreatePinnedToCore(web_telemetry_tx_task, "web_telem_tx", 4096,
                                 NULL, 1, NULL, 0) != pdPASS) {
