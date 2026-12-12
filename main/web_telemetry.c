@@ -29,246 +29,6 @@ static const char *TAG = "WEB_TELEM";
 extern const uint8_t index_html_start[] asm("_binary_index_html_start");
 extern const uint8_t index_html_end[]   asm("_binary_index_html_end");
 
-#ifndef CONFIG_IDF_TARGET_ESP32S3
-// Demo backend for targets without the UART telemetry receiver.
-#define NUM_STREAM_VARS 60
-#define NUM_PARAMS      60
-
-typedef struct {
-    char  name[24];
-    float min;
-    float max;
-    float value;
-} dummy_param_t;
-
-typedef struct {
-    const char *name;
-    float min;
-    float max;
-    float def_val;
-} dummy_param_spec_t;
-
-static const char *const k_var_names[NUM_STREAM_VARS] = {
-    /* 00..07 */
-    "V_bus_V",        "I_phaseA_A",     "I_phaseB_A",     "Speed_rpm",
-    "Temp_MOS_C",     "Duty_Cycle",     "I_d_A",          "I_q_A",
-    /* 08..15 */
-    "I_phaseC_A",     "I_bus_A",        "V_d_V",          "V_q_V",
-    "V_alpha_V",      "V_beta_V",       "P_elec_W",       "Elec_Angle_deg",
-    /* 16..23 */
-    "Mech_Angle_deg", "Torque_Nm",      "Accel_rpms",     "Enc_Pos_cnt",
-    "Enc_Vel_rpm",    "Hall_State",     "Obs_Speed_rpm",  "Obs_Flux_mWb",
-    /* 24..31 */
-    "PID_Spd_Err",    "PID_Spd_Int",    "PID_Spd_Out",    "PID_Id_Out_V",
-    "PID_Id_Int_V",   "PID_Iq_Out_V",   "PID_Iq_Int_V",   "Mod_Index",
-    /* 32..39 */
-    "PWM_Duty_A",     "PWM_Duty_B",     "PWM_Duty_C",     "V_gate_V",
-    "V_3v3_V",        "V_5v0_V",        "V_ref_int_V",    "ADC_Vbus_raw",
-    /* 40..47 */
-    "Temp_Motor_C",   "Temp_MCU_C",     "Temp_Amb_C",     "Fan_Duty_pct",
-    "Heatsink_dT_C",  "I_rms_A",        "I_peak_A",       "Energy_Wh",
-    /* 48..55 */
-    "FOC_State",      "Fault_Flags",    "Warn_Flags",     "Loop_Time_us",
-    "CPU_Load_pct",   "CAN_Rx_Hz",      "CAN_Tx_Hz",      "UART_Drop_cnt",
-    /* 56..59*/
-    "Aux_ADC0_V",     "Aux_ADC1_V",     "Debug_Ramp",     "Debug_Noise"
-};
-
-static const dummy_param_spec_t k_param_specs[NUM_PARAMS] = {
-    /* 00..07 */
-    { "V_bus_nom_V",      0.0f,    60.0f,   24.0f  },
-    { "I_amp_A",          0.0f,    30.0f,    2.5f  },
-    { "I_phaseB_gain",    0.0f,     5.0f,    1.0f  },
-    { "Target_rpm",       0.0f,  6000.0f, 1500.0f  },
-    { "Temp_MOS_base_C", 15.0f,   110.0f,   38.0f  },
-    { "Duty_base",        0.0f,     1.0f,    0.45f },
-    { "I_d_ref_A",      -20.0f,    20.0f,    0.0f  },
-    { "I_q_ref_A",      -30.0f,    30.0f,    4.2f  },
-    /* 08..15 */
-    { "I_phaseC_ofs_A", -10.0f,    10.0f,    0.0f  },
-    { "I_bus_scale",      0.0f,     5.0f,    1.0f  },
-    { "V_d_ff_V",       -24.0f,    24.0f,    1.5f  },
-    { "V_q_ff_V",       -24.0f,    24.0f,   12.0f  },
-    { "V_alpha_gain",     0.0f,     3.0f,    1.0f  },
-    { "V_beta_gain",      0.0f,     3.0f,    1.0f  },
-    { "P_load_W",         0.0f,  1000.0f,   45.0f  },
-    { "Angle_ofs_deg", -180.0f,   180.0f,    0.0f  },
-    /* 16..23 */
-    { "Mech_ofs_deg",  -180.0f,   180.0f,   15.0f  },
-    { "Torque_ref_Nm",  -15.0f,    15.0f,    0.85f },
-    { "Accel_lim_rpms",   0.0f,  5000.0f,  250.0f  },
-    { "Enc_PPR",        100.0f, 16384.0f, 4096.0f  },
-    { "Enc_filt_alpha",   0.01f,    1.0f,    0.25f },
-    { "Hall_sector_ofs",  0.0f,     5.0f,    0.0f  },
-    { "Obs_gain",         0.0f,    10.0f,    1.0f  },
-    { "Flux_nom_mWb",     1.0f,   200.0f,   14.5f  },
-    /* 24..31 */
-    { "Kp_speed",         0.0f,    50.0f,    1.25f },
-    { "Ki_speed",         0.0f,    20.0f,    0.15f },
-    { "Kd_speed",         0.0f,    10.0f,    0.05f },
-    { "Kp_Id",            0.0f,    50.0f,    2.40f },
-    { "Ki_Id",            0.0f,   500.0f,   45.0f  },
-    { "Kp_Iq",            0.0f,    50.0f,    2.40f },
-    { "Ki_Iq",            0.0f,   500.0f,   45.0f  },
-    { "Mod_max",          0.1f,     1.15f,   0.95f },
-    /* 32..39 */
-    { "PWM_deadtime_ns",  0.0f,  2000.0f,  350.0f  },
-    { "PWM_freq_kHz",     5.0f,   100.0f,   20.0f  },
-    { "PWM_min_duty",     0.0f,     0.2f,    0.02f },
-    { "V_gate_ref_V",     8.0f,    18.0f,   12.0f  },
-    { "V_3v3_cal",        0.9f,     1.1f,    1.0f  },
-    { "V_5v0_cal",        0.9f,     1.1f,    1.0f  },
-    { "V_ref_trim_mV",  -50.0f,    50.0f,    0.0f  },
-    { "ADC_vbus_gain",    0.5f,     1.5f,    1.0f  },
-    /* 40..47 */
-    { "Temp_Mot_ofs_C", -20.0f,    50.0f,    0.0f  },
-    { "Temp_MCU_ofs_C", -20.0f,    30.0f,    0.0f  },
-    { "Temp_Amb_set_C",   0.0f,    60.0f,   24.0f  },
-    { "Fan_min_pct",      0.0f,   100.0f,   20.0f  },
-    { "Thermal_R_CW",     0.1f,    10.0f,    1.2f  },
-    { "I_lim_A",          1.0f,    50.0f,   15.0f  },
-    { "I_ocp_A",          5.0f,    80.0f,   25.0f  },
-    { "Energy_scale",     0.0f,    10.0f,    1.0f  },
-    /* 48..55 */
-    { "Force_State",      0.0f,     7.0f,    4.0f  },
-    { "Fault_Mask",       0.0f,   255.0f,    0.0f  },
-    { "Warn_Mask",        0.0f,   255.0f,    1.0f  },
-    { "Loop_Load_us",     0.0f,   200.0f,   28.0f  },
-    { "CPU_Base_pct",     5.0f,    95.0f,   32.0f  },
-    { "CAN_Target_Hz",    0.0f,  1000.0f,  100.0f  },
-    { "CAN_Div",          1.0f,    10.0f,    2.0f  },
-    { "UART_Err_inj",     0.0f,   100.0f,    0.0f  },
-    /* 56..59 */
-    { "Aux0_gain",        0.0f,    10.0f,    1.0f  },
-    { "Aux1_ofs_V",      -5.0f,     5.0f,    0.5f  },
-    { "Ramp_step",        0.1f,    50.0f,    1.0f  },
-    { "Noise_amp",        0.0f,   100.0f,   25.0f  }
-};
-
-static float         s_var_values[NUM_STREAM_VARS];
-static dummy_param_t s_params[NUM_PARAMS];
-static uint32_t      s_sim_tick = 0;
-
-static void backend_data_init(void) {
-    for (int i = 0; i < NUM_PARAMS; i++) {
-        snprintf(s_params[i].name, sizeof(s_params[i].name), "%s", k_param_specs[i].name);
-        s_params[i].min   = k_param_specs[i].min;
-        s_params[i].max   = k_param_specs[i].max;
-        s_params[i].value = k_param_specs[i].def_val;
-    }
-}
-
-static void backend_update_stream_vars(void) {
-    s_sim_tick++;
-    float t = (float)s_sim_tick * 0.1f; // step 0.1 s (10 Hz)
-
-    // 00..07: Main values
-    s_var_values[0] = s_params[0].value + 0.4f * sinf(t * 0.7f);
-    s_var_values[1] = s_params[1].value * sinf(t * 1.5f);
-    s_var_values[2] = s_params[1].value * s_params[2].value * cosf(t * 1.5f);
-    s_var_values[3] = s_params[3].value * (0.98f + 0.02f * sinf(t * 0.5f));
-    s_var_values[4] = s_params[4].value + fmodf(t * 0.2f, 12.0f);
-    s_var_values[5] = s_params[5].value + 0.1f * sinf(t);
-    s_var_values[6] = s_params[6].value + 0.15f * sinf(t * 2.1f);
-    s_var_values[7] = s_params[7].value + 0.25f * cosf(t * 1.3f);
-
-    // 08..15: Currents, Voltages DQ/Alfa-Beta, pwoer, electric angle
-    s_var_values[8]  = -(s_var_values[1] + s_var_values[2]) + s_params[8].value;
-    s_var_values[9]  = s_params[9].value * (1.8f + 0.3f * sinf(t * 0.9f));
-    s_var_values[10] = s_params[10].value + 0.2f * sinf(t * 1.8f);
-    s_var_values[11] = s_params[11].value + 0.5f * cosf(t * 1.1f);
-    s_var_values[12] = s_params[12].value * 11.5f * sinf(t * 1.5f);
-    s_var_values[13] = s_params[13].value * 11.5f * cosf(t * 1.5f);
-    s_var_values[14] = s_params[14].value + 4.0f * sinf(t * 0.6f);
-    s_var_values[15] = fmodf(fmodf(t * 36.0f + s_params[15].value, 360.0f) + 360.0f, 360.0f);
-
-    // 16..23: Mechanics, encoder, Hall, osservatore
-    float ppr = (s_params[19].value > 1.0f) ? s_params[19].value : 1.0f;
-    s_var_values[16] = fmodf(fmodf(t * 9.0f + s_params[16].value, 360.0f) + 360.0f, 360.0f);
-    s_var_values[17] = s_params[17].value * (0.96f + 0.04f * sinf(t * 1.2f));
-    s_var_values[18] = s_params[18].value * cosf(t * 0.5f);
-    s_var_values[19] = fmodf((float)s_sim_tick * 17.0f, ppr);
-    s_var_values[20] = s_params[3].value * (1.0f - 0.03f * s_params[20].value * sinf(t));
-    s_var_values[21] = (float)(((int)(s_sim_tick / 3) + (int)s_params[21].value) % 6 + 1);
-    s_var_values[22] = s_params[22].value * s_var_values[3];
-    s_var_values[23] = s_params[23].value + 0.3f * sinf(t * 0.4f);
-
-    // 24..31: PID and modulation
-    float kp_spd = (s_params[24].value > 0.01f) ? s_params[24].value : 0.01f;
-    s_var_values[24] = (s_params[3].value - s_var_values[3]) / kp_spd;
-    s_var_values[25] = s_params[25].value * (12.0f + 2.0f * sinf(t * 0.3f));
-    s_var_values[26] = s_var_values[25] + s_params[26].value * cosf(t * 0.8f);
-    s_var_values[27] = s_params[27].value * 0.4f * sinf(t * 2.0f);
-    s_var_values[28] = s_params[28].value * 0.02f * cosf(t * 0.5f);
-    s_var_values[29] = s_params[29].value * 1.1f + 0.3f * sinf(t * 1.4f);
-    s_var_values[30] = s_params[30].value * 0.15f + 0.2f * cosf(t * 0.6f);
-    s_var_values[31] = s_params[31].value * (0.65f + 0.15f * sinf(t * 0.7f));
-
-    // 32..39: PWM, gate driver, board voltages , ADC
-    s_var_values[32] = 0.5f + 0.35f * sinf(t * 1.5f) - (s_params[32].value * 1e-5f);
-    s_var_values[33] = 0.5f + 0.35f * cosf(t * 1.5f) + (s_params[33].value * 1e-4f);
-    s_var_values[34] = fmaxf(s_params[34].value, 0.5f - 0.35f * sinf(t * 1.5f));
-    s_var_values[35] = s_params[35].value + 0.08f * sinf(t * 0.9f);
-    s_var_values[36] = 3.30f * s_params[36].value + 0.01f * sinf(t * 1.1f);
-    s_var_values[37] = 5.02f * s_params[37].value + 0.02f * cosf(t * 0.8f);
-    s_var_values[38] = 1.210f + (s_params[38].value * 0.001f);
-    s_var_values[39] = s_var_values[0] * 85.0f * s_params[39].value;
-
-    // 40..47: Temps, fan, energy
-    s_var_values[40] = 42.0f + s_params[40].value + 2.5f * sinf(t * 0.15f);
-    s_var_values[41] = 35.5f + s_params[41].value + 0.8f * cosf(t * 0.25f);
-    s_var_values[42] = s_params[42].value + 0.3f * sinf(t * 0.1f);
-    s_var_values[43] = fmaxf(s_params[43].value, 35.0f + 15.0f * sinf(t * 0.3f));
-    s_var_values[44] = s_params[44].value * (s_var_values[14] * 0.15f);
-    s_var_values[45] = fminf(s_params[45].value, fabsf(s_var_values[1]) * 0.707f + 0.8f);
-    s_var_values[46] = fminf(s_params[46].value, s_params[1].value * 1.05f);
-    s_var_values[47] = (float)s_sim_tick * 0.002f * s_params[47].value;
-
-    // 48..55: states, fault, CPU, CAN, UART
-    float can_div = (s_params[54].value >= 1.0f) ? s_params[54].value : 1.0f;
-    s_var_values[48] = s_params[48].value;
-    s_var_values[49] = s_params[49].value;
-    s_var_values[50] = s_params[50].value;
-    s_var_values[51] = s_params[51].value + (float)(rand() % 5);
-    s_var_values[52] = s_params[52].value + 3.0f * sinf(t * 0.9f);
-    s_var_values[53] = s_params[53].value + ((float)(rand() % 3) - 1.0f);
-    s_var_values[54] = s_params[53].value / can_div;
-    s_var_values[55] = s_params[55].value;
-
-    // 56..59: auxiliary and debug
-    float rand_norm = ((float)(rand() % 2001) / 1000.0f) - 1.0f; // -1.0 .. +1.0
-    s_var_values[56] = s_params[56].value * (1.65f + 0.5f * sinf(t));
-    s_var_values[57] = s_params[57].value + 0.4f * cosf(t * 1.7f);
-    s_var_values[58] = fmodf((float)s_sim_tick * s_params[58].value, 1000.0f);
-    s_var_values[59] = s_params[59].value * rand_norm;
-}
-
-static uint8_t backend_set_param(uint8_t idx, float req_val, float *applied_val) {
-    if (idx >= NUM_PARAMS || isnan(req_val) || isinf(req_val)) {
-        return 2;
-    }
-
-    uint8_t status = 0;
-    float val = req_val;
-
-    //Clamping --> set to max or min if out of boundaries 
-    if (val < s_params[idx].min) {
-        val = s_params[idx].min;
-        status = 1;
-    } else if (val > s_params[idx].max) {
-        val = s_params[idx].max;
-        status = 1;
-    }
-
-    s_params[idx].value = val;
-    *applied_val = val;
-
-    ESP_LOGI(TAG, "Param [%u] (%s) -> %.4f (status=%u)",
-             idx, s_params[idx].name, val, status);
-    return status;
-}
-#endif
-
 #define MAX_WS_CLIENTS 4
 #define WS_FRAME_SIZE 1600
 #define WS_COMMAND_SIZE 2048
@@ -287,14 +47,6 @@ static httpd_handle_t s_httpd;
 static ws_client_t s_clients[MAX_WS_CLIENTS];
 static char s_frame[WS_FRAME_SIZE];
 static atomic_bool s_push_pending;
-
-static size_t backend_variable_count(void) {
-#ifdef CONFIG_IDF_TARGET_ESP32S3
-    return telemetry_esp_metadata_state(NULL);
-#else
-    return NUM_STREAM_VARS;
-#endif
-}
 
 static ws_client_t *ws_find_client(int fd) {
     for (size_t i = 0; i < MAX_WS_CLIENTS; i++) {
@@ -322,6 +74,7 @@ static ws_client_t *ws_register_client(int fd) {
     return client;
 }
 
+#ifdef CONFIG_IDF_TARGET_ESP32S3
 static esp_err_t ws_send_text(int fd, const char *text, size_t len) {
     httpd_ws_frame_t frame = {
         .final = true,
@@ -332,7 +85,6 @@ static esp_err_t ws_send_text(int fd, const char *text, size_t len) {
     return httpd_ws_send_frame_async(s_httpd, fd, &frame);
 }
 
-#ifdef CONFIG_IDF_TARGET_ESP32S3
 /* The wire protocol uses ASCII names. Escape JSON delimiters and control bytes. */
 static void ws_escape_name(const char *name, char *out) {
     for (; *name != '\0'; name++) {
@@ -398,42 +150,13 @@ static esp_err_t ws_send_schema(ws_client_t *client, size_t count, size_t announ
     client->schema_next_id = id;
     return ESP_OK;
 }
-#else
-static esp_err_t ws_send_demo_schema(int fd) {
-    const size_t cap = 8192;
-    char *buf = malloc(cap);
-    if (buf == NULL) {
-        return ESP_ERR_NO_MEM;
-    }
-
-    size_t pos = snprintf(buf, cap, "{\"type\":\"schema\",\"vars\":[");
-    for (int i = 0; i < NUM_STREAM_VARS && pos < cap - 128; i++) {
-        pos += snprintf(buf + pos, cap - pos, "%s\"%s\"",
-                        i == 0 ? "" : ",", k_var_names[i]);
-    }
-
-    pos += snprintf(buf + pos, cap - pos, "],\"params\":[");
-    for (int i = 0; i < NUM_PARAMS && pos < cap - 160; i++) {
-        pos += snprintf(buf + pos, cap - pos,
-                        "%s{\"idx\":%d,\"name\":\"%s\",\"min\":%.6g,\"max\":%.6g,\"val\":%.6g}",
-                        i == 0 ? "" : ",", i, s_params[i].name,
-                        s_params[i].min, s_params[i].max, s_params[i].value);
-    }
-
-    pos += snprintf(buf + pos, cap - pos, "]}");
-    esp_err_t err = ws_send_text(fd, buf, pos);
-    free(buf);
-    return err;
-}
-#endif
-
 static esp_err_t ws_subscribe(ws_client_t *client, const char *json) {
     const char *list = strstr(json, "\"vars\"");
     if (list == NULL || (list = strchr(list, '[')) == NULL) {
         return ESP_OK;
     }
 
-    size_t count = backend_variable_count();
+    size_t count = telemetry_esp_metadata_state(NULL);
     if (count == 0) {
         return ESP_OK;
     }
@@ -463,7 +186,6 @@ static esp_err_t ws_subscribe(ws_client_t *client, const char *json) {
     return ESP_OK;
 }
 
-#ifdef CONFIG_IDF_TARGET_ESP32S3
 static const char *ws_numeric_field(const char *json, const char *key) {
     const char *field = strstr(json, key);
     if (field == NULL) {
@@ -533,49 +255,19 @@ static esp_err_t ws_write_variable(ws_client_t *client, const char *json) {
     }
     return ws_send_text(client->fd, ack, len);
 }
-#endif
 
 static esp_err_t ws_handle_client_json(ws_client_t *client, const char *json) {
     if (strstr(json, "\"sub\"") != NULL) {
         return ws_subscribe(client, json);
     }
 
-#ifdef CONFIG_IDF_TARGET_ESP32S3
     if (strstr(json, "\"set\"") != NULL) {
         return ws_write_variable(client, json);
     }
-#else
-    if (strstr(json, "\"set\"") != NULL) {
-        const char *p_idx = strstr(json, "\"idx\"");
-        const char *p_val = strstr(json, "\"val\"");
-        if (p_idx && p_val) {
-            p_idx = strchr(p_idx, ':');
-            p_val = strchr(p_val, ':');
-            if (p_idx && p_val) {
-                char *end_idx;
-                char *end_val;
-                long idx = strtol(p_idx + 1, &end_idx, 10);
-                float req_val = strtof(p_val + 1, &end_val);
-
-                if (end_idx != p_idx + 1 && end_val != p_val + 1 && idx >= 0 && idx <= UINT8_MAX) {
-                    float applied = 0.0f;
-                    uint8_t status = backend_set_param((uint8_t)idx, req_val, &applied);
-                    char ack[128];
-                    int len = snprintf(ack, sizeof(ack),
-                                       "{\"type\":\"ack\",\"idx\":%u,\"val\":%.6g,\"status\":%u}",
-                                       (unsigned int)idx, applied, status);
-                    for (size_t i = 0; i < MAX_WS_CLIENTS; i++) {
-                        if (s_clients[i].fd >= 0) {
-                            ws_send_text(s_clients[i].fd, ack, len);
-                        }
-                    }
-                }
-            }
-        }
-    }
-#endif
     return ESP_OK;
 }
+
+#endif
 
 static esp_err_t http_index_handler(httpd_req_t *req) {
     size_t html_len = (size_t)(index_html_end - index_html_start);
@@ -598,12 +290,6 @@ static esp_err_t ws_endpoint_handler(httpd_req_t *req) {
     if (client == NULL) {
         client = ws_register_client(fd);
         ESP_LOGI(TAG, "WebSocket client connected (fd=%d)", fd);
-#ifndef CONFIG_IDF_TARGET_ESP32S3
-        esp_err_t err = ws_send_demo_schema(fd);
-        if (err != ESP_OK) {
-            return err;
-        }
-#endif
     }
     if (req->method == HTTP_GET) {
         return ESP_OK;
@@ -625,10 +311,12 @@ static esp_err_t ws_endpoint_handler(httpd_req_t *req) {
 
     frame.payload = (uint8_t *)buf;
     err = httpd_ws_recv_frame(req, &frame, frame.len);
+#ifdef CONFIG_IDF_TARGET_ESP32S3
     if (err == ESP_OK && frame.type == HTTPD_WS_TYPE_TEXT) {
         buf[frame.len] = '\0';
         err = ws_handle_client_json(client, buf);
     }
+#endif
     free(buf);
     return err;
 }
@@ -642,6 +330,7 @@ static void on_ws_client_close(httpd_handle_t hd, int fd) {
     close(fd);
 }
 
+#ifdef CONFIG_IDF_TARGET_ESP32S3
 static esp_err_t ws_send_samples(const ws_client_t *client, size_t count, uint32_t ts_ms) {
     const size_t start = snprintf(s_frame, sizeof(s_frame), "{\"type\":\"data\",\"t\":%lu,\"v\":[",
                                   (unsigned long)ts_ms);
@@ -653,16 +342,12 @@ static esp_err_t ws_send_samples(const ws_client_t *client, size_t count, uint32
         if (!subscribed) {
             continue;
         }
-#ifdef CONFIG_IDF_TARGET_ESP32S3
         telemetry_metadata_rx_t variable;
         if (!telemetry_esp_read_metadata(id, &variable) || !variable.has_value ||
             !isfinite(variable.value)) {
             continue;
         }
         float value = variable.value;
-#else
-        float value = s_var_values[id];
-#endif
         char sample[40];
         size_t len = snprintf(sample, sizeof(sample), "[%u,%.9g]", (unsigned int)id, value);
         if (pos + len + sizeof(",]}") > sizeof(s_frame)) {
@@ -688,19 +373,8 @@ static esp_err_t ws_send_samples(const ws_client_t *client, size_t count, uint32
 }
 
 static void ws_push_telemetry(void *arg) {
-#ifdef CONFIG_IDF_TARGET_ESP32S3
     size_t announced;
     size_t count = telemetry_esp_metadata_state(&announced);
-#else
-    size_t count = backend_variable_count();
-    bool connected = false;
-    for (size_t i = 0; i < MAX_WS_CLIENTS; i++) {
-        connected |= s_clients[i].fd >= 0;
-    }
-    if (connected) {
-        backend_update_stream_vars();
-    }
-#endif
     uint32_t ts_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
     for (size_t i = 0; i < MAX_WS_CLIENTS; i++) {
         ws_client_t *client = &s_clients[i];
@@ -708,13 +382,10 @@ static void ws_push_telemetry(void *arg) {
             continue;
         }
 
-        esp_err_t err = ESP_OK;
-#ifdef CONFIG_IDF_TARGET_ESP32S3
-        err = ws_send_schema(client, count, announced);
+        esp_err_t err = ws_send_schema(client, count, announced);
         if (err == ESP_OK && client->schema_next_id < count) {
             continue;
         }
-#endif
         if (err == ESP_OK) {
             err = ws_send_samples(client, count, ts_ms);
         }
@@ -738,10 +409,9 @@ static void web_telemetry_tx_task(void *arg) {
     }
 }
 
-esp_err_t web_telemetry_start(void) {
-#ifndef CONFIG_IDF_TARGET_ESP32S3
-    backend_data_init();
 #endif
+
+esp_err_t web_telemetry_start(void) {
     for (size_t i = 0; i < MAX_WS_CLIENTS; i++) {
         s_clients[i].fd = -1;
     }
@@ -775,17 +445,19 @@ esp_err_t web_telemetry_start(void) {
     if (err == ESP_OK) {
         err = httpd_register_uri_handler(s_httpd, &websocket);
     }
+#ifdef CONFIG_IDF_TARGET_ESP32S3
     if (err == ESP_OK &&
         xTaskCreatePinnedToCore(web_telemetry_tx_task, "web_telem_tx", 4096,
                                 NULL, 1, NULL, 0) != pdPASS) {
         err = ESP_ERR_NO_MEM;
     }
+#endif
     if (err != ESP_OK) {
         httpd_stop(s_httpd);
         s_httpd = NULL;
         return err;
     }
 
-    ESP_LOGI(TAG, "Web Telemetry started on http://<dap.local>/ (10 Hz multi-client)");
+    ESP_LOGI(TAG, "Web Telemetry started on http://<dap.local>/");
     return ESP_OK;
 }

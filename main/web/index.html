@@ -14,7 +14,6 @@
     --muted: #94a3b8;
     --accent: #38bdf8;
     --ok: #22c55e;
-    --warn: #f59e0b;
     --err: #ef4444;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -202,7 +201,6 @@
   .param-input { width: 88px; }
   .ack-badge { font-size: 11px; font-weight: 600; }
   .ack-ok { color: var(--ok); }
-  .ack-clamp { color: var(--warn); }
   .ack-err { color: var(--err); }
 </style>
 </head>
@@ -297,7 +295,6 @@
           <tr>
             <th>#</th>
             <th>Parameter</th>
-            <th>Range</th>
             <th>New Value</th>
             <th>Action</th>
             <th>Status</th>
@@ -466,7 +463,6 @@ function renderParamsTable() {
     tr.innerHTML = `
       <td>${p.idx}</td>
       <td class="param-name"></td>
-      <td class="minmax-cell">${p.min === undefined ? '--' : `[${p.min} .. ${p.max}]`}</td>
       <td><input type="number" step="any" class="param-input" id="pin-${p.idx}"></td>
       <td><button type="button" class="primary" id="pbtn-${p.idx}">Send</button></td>
       <td class="ack-badge" id="pack-${p.idx}">--</td>
@@ -672,17 +668,6 @@ function connectWS() {
         document.getElementById('paramsCard').hidden = params.length === 0;
         renderParamsTable();
       }
-    } else if (msg.type === 'schema') {
-      if (Array.isArray(msg.vars)) {
-        const demo = msg.vars.map((name, idx) => ({ idx, name, type: 0x0a, writable: false }));
-        registerVariables(demo, previousVars);
-      }
-      if (Array.isArray(msg.params)) {
-        params = msg.params;
-        document.getElementById('paramsCard').hidden = params.length === 0;
-        renderParamsTable();
-      }
-      drawAllCharts();
     } else if (msg.type === 'data' && Array.isArray(msg.v)) {
       if (msg.t !== lastSampleTime) {
         const now = performance.now();
@@ -728,7 +713,7 @@ function connectWS() {
       const button = document.getElementById(`pbtn-${msg.idx}`);
       p.pending = false;
       if (button) button.disabled = false;
-      if ((msg.status === 0 || msg.status === 1) && Number.isFinite(msg.val)) {
+      if (msg.status === 0 && Number.isFinite(msg.val)) {
         p.val = msg.val;
         p.draft = undefined;
         if (inp) inp.value = msg.val;
@@ -736,9 +721,6 @@ function connectWS() {
       if (msg.status === 0) {
         p.statusText = 'OK';
         p.statusClass = 'ack-badge ack-ok';
-      } else if (msg.status === 1) {
-        p.statusText = `Clamped (${msg.val})`;
-        p.statusClass = 'ack-badge ack-clamp';
       } else {
         p.statusText = msg.error ?? 'Error';
         p.statusClass = 'ack-badge ack-err';
