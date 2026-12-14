@@ -1,11 +1,8 @@
 #include "web_telemetry.h"
 #include "sdkconfig.h"
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
-#include <errno.h>
 #include <math.h>
 #include <stdatomic.h>
 #include <unistd.h>
@@ -45,8 +42,6 @@ typedef struct {
 /* Client state and message buffers are used only by the HTTP server task. */
 static httpd_handle_t s_httpd;
 static ws_client_t s_clients[MAX_WS_CLIENTS];
-static char s_frame[WS_FRAME_SIZE];
-static atomic_bool s_push_pending;
 
 static ws_client_t *ws_find_client(int fd) {
     for (size_t i = 0; i < MAX_WS_CLIENTS; i++) {
@@ -75,30 +70,64 @@ static ws_client_t *ws_register_client(int fd) {
 }
 
 #ifdef CONFIG_IDF_TARGET_ESP32S3
-static esp_err_t ws_send_text(int fd, const char *text, size_t len) {
+/* Keep these wire values in sync with web/index.html and web/PROTOCOL.md. */
+enum {
+    WS_METADATA = 1,
+    WS_SUBSCRIBE = 2,
+    WS_DATA = 3,
+    WS_SET = 4,
+    WS_ACK = 5,
+};
+
+typedef enum {
+    WS_WRITE_OK = 0,
+    WS_WRITE_ERROR = 2,
+    WS_WRITE_UNKNOWN_VARIABLE = 3,
+    WS_WRITE_READ_ONLY = 4,
+    WS_WRITE_UNSUPPORTED_TYPE = 5,
+    WS_WRITE_INVALID_VALUE = 6,
+    WS_WRITE_TIMEOUT = 7,
+    WS_WRITE_UART_UNAVAILABLE = 8,
+} ws_write_status_t;
+
+#define WS_DATA_HEADER_SIZE 5
+#define WS_SAMPLE_SIZE 6
+
+_Static_assert(sizeof(float) == sizeof(uint32_t), "Web telemetry requires 32-bit floats");
+
+static uint8_t s_frame[WS_FRAME_SIZE];
+static atomic_bool s_push_pending;
+
+static uint16_t ws_read_u16(const uint8_t *bytes) {
+    return (uint16_t)bytes[0] | ((uint16_t)bytes[1] << 8);
+}
+
+static void ws_write_u16(uint8_t *bytes, uint16_t value) {
+    bytes[0] = (uint8_t)value;
+    bytes[1] = (uint8_t)(value >> 8);
+}
+
+static void ws_write_u32(uint8_t *bytes, uint32_t value) {
+    bytes[0] = (uint8_t)value;
+    bytes[1] = (uint8_t)(value >> 8);
+    bytes[2] = (uint8_t)(value >> 16);
+    bytes[3] = (uint8_t)(value >> 24);
+}
+
+static void ws_write_float(uint8_t *bytes, float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    ws_write_u32(bytes, bits);
+}
+
+static esp_err_t ws_send_binary(int fd, uint8_t *payload, size_t len) {
     httpd_ws_frame_t frame = {
         .final = true,
-        .type = HTTPD_WS_TYPE_TEXT,
-        .payload = (uint8_t *)text,
+        .type = HTTPD_WS_TYPE_BINARY,
+        .payload = payload,
         .len = len,
     };
     return httpd_ws_send_frame_async(s_httpd, fd, &frame);
-}
-
-/* The wire protocol uses ASCII names. Escape JSON delimiters and control bytes. */
-static void ws_escape_name(const char *name, char *out) {
-    for (; *name != '\0'; name++) {
-        unsigned char ch = *name;
-        if (ch < 32 || ch >= 127) {
-            out += sprintf(out, "\\u%04x", (unsigned int)ch);
-        } else {
-            if (ch == '"' || ch == '\\') {
-                *out++ = '\\';
-            }
-            *out++ = ch;
-        }
-    }
-    *out = '\0';
 }
 
 static esp_err_t ws_send_schema(ws_client_t *client, size_t count, size_t announced) {
@@ -115,12 +144,8 @@ static esp_err_t ws_send_schema(ws_client_t *client, size_t count, size_t announ
         client->schema_revision = announced;
     }
 
-    static char name[6 * TELEMETRY_VARIABLE_NAME_MAX_LENGTH + 1];
-    static const char prefix[] = "{\"type\":\"metadata\",\"vars\":[";
-    const size_t start = sizeof(prefix) - 1;
-    size_t pos = start;
-    memcpy(s_frame, prefix, start);
-
+    s_frame[0] = WS_METADATA;
+    size_t pos = 1;
     size_t id;
     for (id = client->schema_next_id; id < count; id++) {
         telemetry_metadata_rx_t variable;
@@ -128,21 +153,19 @@ static esp_err_t ws_send_schema(ws_client_t *client, size_t count, size_t announ
             continue;
         }
 
-        ws_escape_name(variable.name, name);
-        size_t remaining = sizeof(s_frame) - pos - sizeof("]}");
-        int written = snprintf(s_frame + pos, remaining,
-                               "%s{\"idx\":%u,\"name\":\"%s\",\"type\":%u,\"writable\":%s}",
-                               pos == start ? "" : ",", (unsigned int)id, name,
-                               (unsigned int)variable.type, variable.writable ? "true" : "false");
-        if (written < 0 || (size_t)written >= remaining) {
+        size_t name_len = strlen(variable.name);
+        if (pos + 4 + name_len > sizeof(s_frame)) {
             break;
         }
-        pos += written;
+        ws_write_u16(s_frame + pos, (uint16_t)id);
+        s_frame[pos + 2] = variable.type;
+        s_frame[pos + 3] = (uint8_t)name_len;
+        memcpy(s_frame + pos + 4, variable.name, name_len);
+        pos += 4 + name_len;
     }
 
-    if (pos > start) {
-        memcpy(s_frame + pos, "]}", 2);
-        esp_err_t err = ws_send_text(client->fd, s_frame, pos + 2);
+    if (pos > 1) {
+        esp_err_t err = ws_send_binary(client->fd, s_frame, pos);
         if (err != ESP_OK) {
             return err;
         }
@@ -150,12 +173,9 @@ static esp_err_t ws_send_schema(ws_client_t *client, size_t count, size_t announ
     client->schema_next_id = id;
     return ESP_OK;
 }
-static esp_err_t ws_subscribe(ws_client_t *client, const char *json) {
-    const char *list = strstr(json, "\"vars\"");
-    if (list == NULL || (list = strchr(list, '[')) == NULL) {
-        return ESP_OK;
-    }
 
+static esp_err_t ws_subscribe(ws_client_t *client, bool append,
+                              const uint8_t *ids, size_t len) {
     size_t count = telemetry_esp_metadata_state(NULL);
     if (count == 0) {
         return ESP_OK;
@@ -167,102 +187,65 @@ static esp_err_t ws_subscribe(ws_client_t *client, const char *json) {
         if (client->subscribed == NULL) {
             return ESP_ERR_NO_MEM;
         }
-    } else if (strstr(json, "\"append\":true") == NULL) {
+    } else if (!append) {
         memset(client->subscribed, 0, words * sizeof(*client->subscribed));
     }
 
-    for (const char *p = list + 1; *p != '\0' && *p != ']'; p++) {
-        if (isdigit((unsigned char)*p) || *p == '-') {
-            char *end;
-            long id = strtol(p, &end, 10);
-            if (end != p) {
-                if (id >= 0 && (size_t)id < count) {
-                    client->subscribed[id / 32] |= UINT32_C(1) << (id % 32);
-                }
-                p = end - 1;
-            }
+    for (size_t offset = 0; offset < len; offset += 2) {
+        uint16_t id = ws_read_u16(ids + offset);
+        if (id < count) {
+            client->subscribed[id / 32] |= UINT32_C(1) << (id % 32);
         }
     }
     return ESP_OK;
 }
 
-static const char *ws_numeric_field(const char *json, const char *key) {
-    const char *field = strstr(json, key);
-    if (field == NULL) {
-        return NULL;
+static ws_write_status_t ws_write_variable(uint16_t id, float value, float *applied) {
+    if (!isfinite(value)) {
+        return WS_WRITE_INVALID_VALUE;
     }
-    field += strlen(key);
-    while (isspace((unsigned char)*field)) {
-        field++;
+
+    telemetry_write_status_t status;
+    esp_err_t err = telemetry_esp_write_float(id, value, &status, applied);
+    if (err == ESP_ERR_TIMEOUT) {
+        return WS_WRITE_TIMEOUT;
     }
-    return *field == ':' ? field + 1 : NULL;
+    if (err != ESP_OK) {
+        return WS_WRITE_UART_UNAVAILABLE;
+    }
+
+    switch (status) {
+    case TELEMETRY_WRITE_OK: return WS_WRITE_OK;
+    case TELEMETRY_WRITE_UNKNOWN_VARIABLE: return WS_WRITE_UNKNOWN_VARIABLE;
+    case TELEMETRY_WRITE_READ_ONLY: return WS_WRITE_READ_ONLY;
+    case TELEMETRY_WRITE_UNSUPPORTED_TYPE: return WS_WRITE_UNSUPPORTED_TYPE;
+    case TELEMETRY_WRITE_INVALID_VALUE: return WS_WRITE_INVALID_VALUE;
+    }
+    return WS_WRITE_ERROR;
 }
 
-static bool ws_number_ends_field(const char *start, const char *end) {
-    if (start == end) {
-        return false;
-    }
-    while (isspace((unsigned char)*end)) {
-        end++;
-    }
-    return *end == ',' || *end == '}';
-}
-
-static esp_err_t ws_write_variable(ws_client_t *client, const char *json) {
-    const char *id_field = ws_numeric_field(json, "\"idx\"");
-    const char *value_field = ws_numeric_field(json, "\"val\"");
-    if (id_field == NULL) {
-        return ESP_OK;
-    }
-
-    char *end;
-    errno = 0;
-    long id = strtol(id_field, &end, 10);
-    if (errno == ERANGE || id < 0 || id > UINT16_MAX ||
-        !ws_number_ends_field(id_field, end)) {
-        return ESP_OK;
-    }
-
-    const char *error = "Invalid value";
+static esp_err_t ws_set_variable(ws_client_t *client, uint16_t id, float value) {
     float applied = 0.0f;
-    if (value_field != NULL) {
-        float value = strtof(value_field, &end);
-        if (isfinite(value) && ws_number_ends_field(value_field, end)) {
-            telemetry_write_status_t status;
-            esp_err_t err = telemetry_esp_write_float((uint16_t)id, value, &status, &applied);
-            if (err == ESP_OK) {
-                switch (status) {
-                case TELEMETRY_WRITE_OK: error = NULL; break;
-                case TELEMETRY_WRITE_UNKNOWN_VARIABLE: error = "Unknown variable"; break;
-                case TELEMETRY_WRITE_READ_ONLY: error = "Read-only variable"; break;
-                case TELEMETRY_WRITE_UNSUPPORTED_TYPE: error = "Unsupported type"; break;
-                case TELEMETRY_WRITE_INVALID_VALUE: break;
-                }
-            } else {
-                error = err == ESP_ERR_TIMEOUT ? "No STM32 acknowledgment" : "Telemetry UART unavailable";
-            }
-        }
-    }
-
-    char ack[128];
-    int len;
-    if (error == NULL) {
-        len = snprintf(ack, sizeof(ack), "{\"type\":\"ack\",\"idx\":%ld,\"val\":%.9g,\"status\":0}",
-                       id, applied);
-    } else {
-        len = snprintf(ack, sizeof(ack), "{\"type\":\"ack\",\"idx\":%ld,\"error\":\"%s\",\"status\":2}",
-                       id, error);
-    }
-    return ws_send_text(client->fd, ack, len);
+    ws_write_status_t status = ws_write_variable(id, value, &applied);
+    uint8_t ack[8] = { WS_ACK };
+    ws_write_u16(ack + 1, id);
+    ack[3] = (uint8_t)status;
+    ws_write_float(ack + 4, applied);
+    return ws_send_binary(client->fd, ack, sizeof(ack));
 }
 
-static esp_err_t ws_handle_client_json(ws_client_t *client, const char *json) {
-    if (strstr(json, "\"sub\"") != NULL) {
-        return ws_subscribe(client, json);
-    }
-
-    if (strstr(json, "\"set\"") != NULL) {
-        return ws_write_variable(client, json);
+static esp_err_t ws_handle_command(ws_client_t *client, const uint8_t *bytes, size_t len) {
+    switch (bytes[0]) {
+    case WS_SUBSCRIBE:
+        if (len >= 2 && len % 2 == 0 && bytes[1] <= 1) {
+            return ws_subscribe(client, bytes[1] == 1, bytes + 2, len - 2);
+        }
+        break;
+    case WS_SET:
+        if (len == 7) {
+            return ws_set_variable(client, ws_read_u16(bytes + 1), telemetry_read_float_le(bytes + 3));
+        }
+        break;
     }
     return ESP_OK;
 }
@@ -304,17 +287,16 @@ static esp_err_t ws_endpoint_handler(httpd_req_t *req) {
         return ESP_ERR_INVALID_SIZE;
     }
 
-    char *buf = malloc(frame.len + 1);
+    uint8_t *buf = malloc(frame.len);
     if (buf == NULL) {
         return ESP_ERR_NO_MEM;
     }
 
-    frame.payload = (uint8_t *)buf;
+    frame.payload = buf;
     err = httpd_ws_recv_frame(req, &frame, frame.len);
 #ifdef CONFIG_IDF_TARGET_ESP32S3
-    if (err == ESP_OK && frame.type == HTTPD_WS_TYPE_TEXT) {
-        buf[frame.len] = '\0';
-        err = ws_handle_client_json(client, buf);
+    if (err == ESP_OK && frame.type == HTTPD_WS_TYPE_BINARY && frame.final) {
+        err = ws_handle_command(client, buf, frame.len);
     }
 #endif
     free(buf);
@@ -332,9 +314,9 @@ static void on_ws_client_close(httpd_handle_t hd, int fd) {
 
 #ifdef CONFIG_IDF_TARGET_ESP32S3
 static esp_err_t ws_send_samples(const ws_client_t *client, size_t count, uint32_t ts_ms) {
-    const size_t start = snprintf(s_frame, sizeof(s_frame), "{\"type\":\"data\",\"t\":%lu,\"v\":[",
-                                  (unsigned long)ts_ms);
-    size_t pos = start;
+    s_frame[0] = WS_DATA;
+    ws_write_u32(s_frame + 1, ts_ms);
+    size_t pos = WS_DATA_HEADER_SIZE;
     for (size_t id = 0; id < count; id++) {
         bool subscribed = client->subscribed != NULL
             ? (client->subscribed[id / 32] & (UINT32_C(1) << (id % 32))) != 0
@@ -348,26 +330,20 @@ static esp_err_t ws_send_samples(const ws_client_t *client, size_t count, uint32
             continue;
         }
         float value = variable.value;
-        char sample[40];
-        size_t len = snprintf(sample, sizeof(sample), "[%u,%.9g]", (unsigned int)id, value);
-        if (pos + len + sizeof(",]}") > sizeof(s_frame)) {
-            memcpy(s_frame + pos, "]}", 2);
-            esp_err_t err = ws_send_text(client->fd, s_frame, pos + 2);
+        if (pos + WS_SAMPLE_SIZE > sizeof(s_frame)) {
+            esp_err_t err = ws_send_binary(client->fd, s_frame, pos);
             if (err != ESP_OK) {
                 return err;
             }
-            pos = start;
+            pos = WS_DATA_HEADER_SIZE;
         }
-        if (pos != start) {
-            s_frame[pos++] = ',';
-        }
-        memcpy(s_frame + pos, sample, len);
-        pos += len;
+        ws_write_u16(s_frame + pos, (uint16_t)id);
+        ws_write_float(s_frame + pos + 2, value);
+        pos += WS_SAMPLE_SIZE;
     }
 
-    if (pos > start) {
-        memcpy(s_frame + pos, "]}", 2);
-        return ws_send_text(client->fd, s_frame, pos + 2);
+    if (pos > WS_DATA_HEADER_SIZE) {
+        return ws_send_binary(client->fd, s_frame, pos);
     }
     return ESP_OK;
 }
