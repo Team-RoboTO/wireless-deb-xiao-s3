@@ -311,6 +311,19 @@ const MAX_HISTORY = 300; // 30 seconds at 10 Hz
 const MAX_SERIES_PER_CHART = 4;
 const PALETTE = ['#38bdf8', '#4ade80', '#fbbf24', '#f472b6'];
 
+// Wire layout in PROTOCOL.md. DataView calls pass true for little-endian fields.
+const Message = { metadata: 1, subscribe: 2, data: 3, set: 4, ack: 5 };
+const WRITE_ERRORS = {
+  3: 'Unknown variable',
+  4: 'Read-only variable',
+  5: 'Unsupported type',
+  6: 'Invalid value',
+  7: 'No STM32 acknowledgment',
+  8: 'Telemetry UART unavailable',
+};
+const MAX_SUB_IDS = 1022; // Two header bytes and two bytes per ID, below 2,048 bytes.
+const nameDecoder = new TextDecoder();
+
 let ws = null;
 let numVisibleCharts = 3;
 let lastMsgTime = 0;
@@ -336,9 +349,15 @@ function sendSub(added = null) {
   if (ws && ws.readyState === WebSocket.OPEN) {
     const ids = added ? added.filter(v => v.vis).map(v => v.idx) : active;
     if (added && ids.length === 0) return;
-    // Keep commands below the server's 2048-byte receive limit.
-    for (let offset = 0; offset < ids.length || offset === 0; offset += 256) {
-      ws.send(JSON.stringify({ type: 'sub', vars: ids.slice(offset, offset + 256), append: added !== null || offset > 0 }));
+    for (let offset = 0; offset < ids.length || offset === 0; offset += MAX_SUB_IDS) {
+      const count = Math.min(MAX_SUB_IDS, ids.length - offset);
+      const view = new DataView(new ArrayBuffer(2 + 2 * count));
+      view.setUint8(0, Message.subscribe);
+      view.setUint8(1, added !== null || offset > 0 ? 1 : 0);
+      for (let i = 0; i < count; i++) {
+        view.setUint16(2 + 2 * i, ids[offset + i], true);
+      }
+      ws.send(view.buffer);
     }
   }
 }
@@ -482,7 +501,11 @@ function renderParamsTable() {
     const sendParam = () => {
       const val = input.valueAsNumber;
       if (!p.pending && Number.isFinite(val) && ws?.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'set', idx: p.idx, val }));
+        const view = new DataView(new ArrayBuffer(7));
+        view.setUint8(0, Message.set);
+        view.setUint16(1, p.idx, true);
+        view.setFloat32(3, val, true);
+        ws.send(view.buffer);
         p.pending = button.disabled = true;
         p.statusText = badge.textContent = 'Sending…';
         p.statusClass = badge.className = 'ack-badge';
@@ -628,11 +651,29 @@ function registerVariables(entries, previousVars) {
   }
 }
 
+function decodeMetadata(view) {
+  const entries = [];
+  for (let pos = 1; pos < view.byteLength;) {
+    if (pos + 4 > view.byteLength) return null;
+    const idx = view.getUint16(pos, true);
+    const type = view.getUint8(pos + 2);
+    const length = view.getUint8(pos + 3);
+    const end = pos + 4 + length;
+    if (end > view.byteLength) return null;
+    const bytes = new Uint8Array(view.buffer, view.byteOffset + pos + 4, length);
+    const name = nameDecoder.decode(bytes);
+    entries.push({ idx, type, name, writable: (type & 0x80) !== 0 });
+    pos = end;
+  }
+  return entries;
+}
+
 function connectWS() {
   const badge = document.getElementById('connBadge');
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
   const previousVars = new Map(vars);
   ws = new WebSocket(`${proto}${location.host}/ws`);
+  ws.binaryType = 'arraybuffer';
 
   ws.onopen = () => {
     badge.textContent = 'Connected';
@@ -656,11 +697,14 @@ function connectWS() {
   };
 
   ws.onmessage = (ev) => {
-    let msg;
-    try { msg = JSON.parse(ev.data); } catch { return; }
+    if (!(ev.data instanceof ArrayBuffer) || ev.data.byteLength === 0) return;
+    const view = new DataView(ev.data);
+    const type = view.getUint8(0);
 
-    if (msg.type === 'metadata' && Array.isArray(msg.vars)) {
-      registerVariables(msg.vars, previousVars);
+    if (type === Message.metadata) {
+      const entries = decodeMetadata(view);
+      if (!entries) return;
+      registerVariables(entries, previousVars);
       const writable = variablesById().filter(v => v.writable && v.type === 0x8a);
       if (writable.length !== params.length) {
         const existing = new Map(params.map(p => [p.idx, p]));
@@ -668,8 +712,10 @@ function connectWS() {
         document.getElementById('paramsCard').hidden = params.length === 0;
         renderParamsTable();
       }
-    } else if (msg.type === 'data' && Array.isArray(msg.v)) {
-      if (msg.t !== lastSampleTime) {
+    } else if (type === Message.data) {
+      if (view.byteLength < 11 || (view.byteLength - 5) % 6 !== 0) return;
+      const timestamp = view.getUint32(1, true);
+      if (timestamp !== lastSampleTime) {
         const now = performance.now();
         if (lastMsgTime > 0 && now > lastMsgTime) {
           const instHz = 1000 / (now - lastMsgTime);
@@ -677,12 +723,12 @@ function connectWS() {
           document.getElementById('hzText').textContent = `${emaHz.toFixed(1)} Hz`;
         }
         lastMsgTime = now;
-        lastSampleTime = msg.t;
+        lastSampleTime = timestamp;
       }
 
-      for (const pair of msg.v) {
-        const idx = pair[0];
-        const val = pair[1];
+      for (let pos = 5; pos < view.byteLength; pos += 6) {
+        const idx = view.getUint16(pos, true);
+        const val = view.getFloat32(pos + 2, true);
         const v = vars.get(idx);
         if (!v || !Number.isFinite(val)) continue;
         if (v.val === null && v.writable) {
@@ -705,24 +751,28 @@ function connectWS() {
         if (mmEl) mmEl.textContent = `${v.min.toFixed(2)} / ${v.max.toFixed(2)}`;
       }
       drawAllCharts();
-    } else if (msg.type === 'ack') {
-      const p = params.find(p => p.idx === msg.idx);
+    } else if (type === Message.ack) {
+      if (view.byteLength !== 8) return;
+      const idx = view.getUint16(1, true);
+      const status = view.getUint8(3);
+      const val = view.getFloat32(4, true);
+      const p = params.find(p => p.idx === idx);
       if (!p) return;
-      const inp = document.getElementById(`pin-${msg.idx}`);
-      const st = document.getElementById(`pack-${msg.idx}`);
-      const button = document.getElementById(`pbtn-${msg.idx}`);
+      const inp = document.getElementById(`pin-${idx}`);
+      const st = document.getElementById(`pack-${idx}`);
+      const button = document.getElementById(`pbtn-${idx}`);
       p.pending = false;
       if (button) button.disabled = false;
-      if (msg.status === 0 && Number.isFinite(msg.val)) {
-        p.val = msg.val;
+      if (status === 0 && Number.isFinite(val)) {
+        p.val = val;
         p.draft = undefined;
-        if (inp) inp.value = msg.val;
+        if (inp) inp.value = val;
       }
-      if (msg.status === 0) {
+      if (status === 0) {
         p.statusText = 'OK';
         p.statusClass = 'ack-badge ack-ok';
       } else {
-        p.statusText = msg.error ?? 'Error';
+        p.statusText = WRITE_ERRORS[status] ?? 'Error';
         p.statusClass = 'ack-badge ack-err';
       }
       if (st) {
