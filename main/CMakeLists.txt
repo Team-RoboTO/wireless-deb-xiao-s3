@@ -9,7 +9,7 @@ endif()
 set(COMPONENT_ADD_INCLUDEDIRS "${PROJECT_PATH}" ".")
 set(COMPONENT_EMBED_TXTFILES "web/index.html")
 
-if(IDF_TARGET STREQUAL "esp32s3")
+if(IDF_TARGET MATCHES "^(esp32|esp32c3|esp32s3)$")
     set(TELEMETRY_DIR "${CMAKE_CURRENT_LIST_DIR}/../telemetry")
 
     list(APPEND COMPONENT_SRCS
@@ -20,14 +20,13 @@ if(IDF_TARGET STREQUAL "esp32s3")
     # Declaring a dependency disables ESP-IDF's implicit requirements for main.
     set(COMPONENT_PRIV_REQUIRES
         DAP USBIP corsacOTA elaphureLink
-        app_update esp_driver_uart esp_event esp_http_server esp_netif
+        app_update esp_driver_gpio esp_driver_uart esp_event esp_http_server esp_netif
         esp_partition esp_ringbuf esp_timer esp_wifi lwip mbedtls nvs_flash)
 endif()
 
 register_component()
 
-if(IDF_TARGET STREQUAL "esp32s3")
-    # XIAO D6 is TX and D7 is RX.
-    set_source_files_properties("${TELEMETRY_DIR}/telemetry_esp.c" PROPERTIES
-        COMPILE_DEFINITIONS "TELEMETRY_ESP_UART_TX_PIN=43;TELEMETRY_ESP_UART_RX_PIN=44")
+if(DEFINED TELEMETRY_DIR)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE
+        HAVE_UART_TELEMETRY=1)
 endif()

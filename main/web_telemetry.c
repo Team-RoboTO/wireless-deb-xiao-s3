@@ -17,13 +17,14 @@
 #include "esp_timer.h"
 #include "esp_http_server.h"
 
-#ifdef CONFIG_IDF_TARGET_ESP32S3
+#ifdef HAVE_UART_TELEMETRY
 #include "telemetry_esp.h"
+#include "telemetry_defaults.h"
+_Static_assert(TELEMETRY_DASHBOARD_REFRESH_RATE_HZ <= configTICK_RATE_HZ,
+               "Dashboard rate exceeds the RTOS tick rate");
 #endif
 
 static const char *TAG = "WEB_TELEM";
-
-#define TELEM_PUSH_PERIOD_MS 100
 
 // HTML file "web/index.html"
 extern const uint8_t index_html_start[] asm("_binary_index_html_start");
@@ -36,7 +37,7 @@ extern const uint8_t index_html_end[]   asm("_binary_index_html_end");
 typedef struct {
     int fd;
     uint32_t *subscribed;
-#ifdef CONFIG_IDF_TARGET_ESP32S3
+#ifdef HAVE_UART_TELEMETRY
     size_t schema_revision;
     size_t schema_next_id;
 #endif
@@ -74,7 +75,7 @@ static ws_client_t *ws_register_client(int fd) {
     return client;
 }
 
-#ifdef CONFIG_IDF_TARGET_ESP32S3
+#ifdef HAVE_UART_TELEMETRY
 static esp_err_t ws_send_text(int fd, const char *text, size_t len) {
     httpd_ws_frame_t frame = {
         .final = true,
@@ -281,7 +282,7 @@ static esp_err_t http_index_handler(httpd_req_t *req) {
 
 static esp_err_t ws_endpoint_handler(httpd_req_t *req) {
     int fd = httpd_req_to_sockfd(req);
-#ifdef CONFIG_IDF_TARGET_ESP32S3
+#ifdef HAVE_UART_TELEMETRY
     if (httpd_ws_get_fd_info(s_httpd, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "WebSocket upgrade required");
     }
@@ -311,7 +312,7 @@ static esp_err_t ws_endpoint_handler(httpd_req_t *req) {
 
     frame.payload = (uint8_t *)buf;
     err = httpd_ws_recv_frame(req, &frame, frame.len);
-#ifdef CONFIG_IDF_TARGET_ESP32S3
+#ifdef HAVE_UART_TELEMETRY
     if (err == ESP_OK && frame.type == HTTPD_WS_TYPE_TEXT) {
         buf[frame.len] = '\0';
         err = ws_handle_client_json(client, buf);
@@ -330,7 +331,7 @@ static void on_ws_client_close(httpd_handle_t hd, int fd) {
     close(fd);
 }
 
-#ifdef CONFIG_IDF_TARGET_ESP32S3
+#ifdef HAVE_UART_TELEMETRY
 static esp_err_t ws_send_samples(const ws_client_t *client, size_t count, uint32_t ts_ms) {
     const size_t start = snprintf(s_frame, sizeof(s_frame), "{\"type\":\"data\",\"t\":%lu,\"v\":[",
                                   (unsigned long)ts_ms);
@@ -399,9 +400,11 @@ static void ws_push_telemetry(void *arg) {
 }
 
 static void web_telemetry_tx_task(void *arg) {
+    // Round up to avoid refreshing faster than requested.
+    const TickType_t period = 1 + (configTICK_RATE_HZ - 1) / TELEMETRY_DASHBOARD_REFRESH_RATE_HZ;
     TickType_t last_wake_time = xTaskGetTickCount();
     for (;;) {
-        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(TELEM_PUSH_PERIOD_MS));
+        vTaskDelayUntil(&last_wake_time, period);
         if (!atomic_exchange(&s_push_pending, true) &&
             httpd_queue_work(s_httpd, ws_push_telemetry, NULL) != ESP_OK) {
             atomic_store(&s_push_pending, false);
@@ -445,7 +448,7 @@ esp_err_t web_telemetry_start(void) {
     if (err == ESP_OK) {
         err = httpd_register_uri_handler(s_httpd, &websocket);
     }
-#ifdef CONFIG_IDF_TARGET_ESP32S3
+#ifdef HAVE_UART_TELEMETRY
     if (err == ESP_OK &&
         xTaskCreatePinnedToCore(web_telemetry_tx_task, "web_telem_tx", 4096,
                                 NULL, 1, NULL, 0) != pdPASS) {

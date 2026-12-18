@@ -74,6 +74,42 @@ There is built-in ipv4 only mDNS server. You can access the device using `dap.lo
 
 
 
+### STM32 telemetry dashboard
+
+Use ESP-IDF 6.1 or later and initialize the telemetry submodule with
+`git submodule update --init telemetry`. Leave `USE_UART_BRIDGE` set to
+`0` in [wifi_configuration.h](main/wifi_configuration.h). Setting it to
+`1` selects the raw serial bridge instead of the dashboard.
+
+UART1 uses 115200 baud, 8 data bits, no parity and 1 stop bit. Connect
+the boards' grounds and use 3.3 V logic.
+
+| Build target | ESP TX → STM32 RX | ESP RX ← STM32 TX |
+| --- | --- | --- |
+| ESP32 DevKit (`esp32`) | GPIO23 | GPIO22 |
+| ESP32-C3 (`esp32c3`) | GPIO0 | GPIO1 |
+| XIAO ESP32-S3 (`esp32s3`) | GPIO43 (D6) | GPIO44 (D7) |
+
+The C3 keeps GPIO18 and GPIO19 free for USB. The pin tables below describe
+the optional raw UART bridge. The tracked [board settings](main/telemetry_config.h)
+override [library defaults](telemetry/telemetry_defaults.h). Edit the board header directly.
+For example, add this setting to refresh the dashboard at 5 Hz.
+
+```c
+#define TELEMETRY_DASHBOARD_REFRESH_RATE_HZ 5
+```
+
+The dashboard displays the latest values every 200 ms. The STM32 can still
+sample at 10 Hz. Match the baud rate in CubeMX.
+
+For an ESP32 DevKit and NUCLEO-L053R8 using USART1, connect GPIO22 to PA9 (TX), GPIO23
+to PA10 (RX) and GND to GND. USART2 remains available to ST-LINK.
+
+Start the ESP first, then reset the STM32 so the ESP receives the variable
+names sent at startup. Open <http://dap.local/> or the ESP's IP address on
+the same network. Check that values change and that editing a writable
+float receives an acknowledgment from the STM32.
+
 ### Debugger
 
 

@@ -21,7 +21,7 @@
 #include "main/wifi_handle.h"
 #include "main/web_telemetry.h"
 
-#if defined(CONFIG_IDF_TARGET_ESP32S3) && (USE_UART_BRIDGE == 0)
+#if defined(HAVE_UART_TELEMETRY) && (USE_UART_BRIDGE == 0)
 #include "telemetry_esp.h"
 #endif
 
@@ -105,7 +105,7 @@ void app_main() {
 
     ESP_ERROR_CHECK(nvs_flash_init());
 
-#if defined(CONFIG_IDF_TARGET_ESP32S3) && (USE_UART_BRIDGE == 0)
+#if defined(HAVE_UART_TELEMETRY) && (USE_UART_BRIDGE == 0)
     ESP_ERROR_CHECK(telemetry_esp32_init_uart_rx());
     BaseType_t telemetry_task_created =
         xTaskCreate(TelemetryEspTaskReceive, "telemetry_rx", 4096, NULL, 3, NULL);
