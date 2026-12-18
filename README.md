@@ -74,6 +74,34 @@ There is built-in ipv4 only mDNS server. You can access the device using `dap.lo
 
 
 
+### STM32 telemetry dashboard
+
+Use ESP-IDF 6.1 or later and initialize the telemetry submodule with
+`git submodule update --init telemetry`. Leave `USE_UART_BRIDGE` set to
+`0` in [wifi_configuration.h](main/wifi_configuration.h). Setting it to
+`1` selects the raw serial bridge instead of the dashboard.
+
+UART1 uses 115200 baud, 8 data bits, no parity and 1 stop bit. Connect
+the boards' grounds and use 3.3 V logic.
+
+| Build target | ESP TX → STM32 RX | ESP RX ← STM32 TX |
+| --- | --- | --- |
+| ESP32 DevKit (`esp32`) | GPIO23 | GPIO22 |
+| ESP32-C3 (`esp32c3`) | GPIO0 | GPIO1 |
+| XIAO ESP32-S3 (`esp32s3`) | GPIO43 (D6) | GPIO44 (D7) |
+
+The C3 keeps GPIO18 and GPIO19 free for USB. The pin tables below describe
+the optional raw UART bridge. Telemetry pins are set in [main/CMakeLists.txt](main/CMakeLists.txt).
+
+For example, with NUCLEO-L053R8 USART2 routed to the Arduino headers,
+connect ESP32 GPIO22 to D1 (PA2) and GPIO23 to D0 (PA3). Check the Nucleo
+solder bridges first. The factory configuration routes USART2 to ST-LINK.
+
+Start the ESP first, then reset the STM32 so the ESP receives the variable
+names sent at startup. Open <http://dap.local/> or the ESP's IP address on
+the same network. Check that values change and that editing a writable
+float receives an acknowledgment from the STM32.
+
 ### Debugger
 
 
