@@ -33,7 +33,7 @@ if(DEFINED TELEMETRY_TX)
     # Declaring a dependency disables ESP-IDF's implicit requirements for main.
     set(COMPONENT_PRIV_REQUIRES
         DAP USBIP corsacOTA elaphureLink
-        app_update esp_driver_uart esp_event esp_http_server esp_netif
+        app_update esp_driver_gpio esp_driver_uart esp_event esp_http_server esp_netif
         esp_partition esp_ringbuf esp_timer esp_wifi lwip mbedtls nvs_flash)
 endif()
 
