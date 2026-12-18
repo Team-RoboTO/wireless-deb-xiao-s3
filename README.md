@@ -91,11 +91,19 @@ the boards' grounds and use 3.3 V logic.
 | XIAO ESP32-S3 (`esp32s3`) | GPIO43 (D6) | GPIO44 (D7) |
 
 The C3 keeps GPIO18 and GPIO19 free for USB. The pin tables below describe
-the optional raw UART bridge. Telemetry pins are set in [main/CMakeLists.txt](main/CMakeLists.txt).
+the optional raw UART bridge. The tracked [board settings](main/telemetry_config.h)
+override [library defaults](telemetry/telemetry_defaults.h). Edit the board header directly.
+For example, add this setting to refresh the dashboard at 5 Hz.
 
-For example, with NUCLEO-L053R8 USART2 routed to the Arduino headers,
-connect ESP32 GPIO22 to D1 (PA2) and GPIO23 to D0 (PA3). Check the Nucleo
-solder bridges first. The factory configuration routes USART2 to ST-LINK.
+```c
+#define TELEMETRY_DASHBOARD_REFRESH_RATE_HZ 5
+```
+
+The dashboard displays the latest values every 200 ms. The STM32 can still
+sample at 10 Hz. Match the baud rate in CubeMX.
+
+For an ESP32 DevKit and NUCLEO-L053R8 using USART1, connect GPIO22 to PA9 (TX), GPIO23
+to PA10 (RX) and GND to GND. USART2 remains available to ST-LINK.
 
 Start the ESP first, then reset the STM32 so the ESP receives the variable
 names sent at startup. Open <http://dap.local/> or the ESP's IP address on

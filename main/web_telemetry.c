@@ -19,11 +19,12 @@
 
 #ifdef HAVE_UART_TELEMETRY
 #include "telemetry_esp.h"
+#include "telemetry_defaults.h"
+_Static_assert(TELEMETRY_DASHBOARD_REFRESH_RATE_HZ <= configTICK_RATE_HZ,
+               "Dashboard rate exceeds the RTOS tick rate");
 #endif
 
 static const char *TAG = "WEB_TELEM";
-
-#define TELEM_PUSH_PERIOD_MS 100
 
 // HTML file "web/index.html"
 extern const uint8_t index_html_start[] asm("_binary_index_html_start");
@@ -399,9 +400,11 @@ static void ws_push_telemetry(void *arg) {
 }
 
 static void web_telemetry_tx_task(void *arg) {
+    // Round up to avoid refreshing faster than requested.
+    const TickType_t period = 1 + (configTICK_RATE_HZ - 1) / TELEMETRY_DASHBOARD_REFRESH_RATE_HZ;
     TickType_t last_wake_time = xTaskGetTickCount();
     for (;;) {
-        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(TELEM_PUSH_PERIOD_MS));
+        vTaskDelayUntil(&last_wake_time, period);
         if (!atomic_exchange(&s_push_pending, true) &&
             httpd_queue_work(s_httpd, ws_push_telemetry, NULL) != ESP_OK) {
             atomic_store(&s_push_pending, false);
